@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* The template removed all button borders here, which also hid the dial
+   highlight (a Tailwind border). Keep buttons unstyled by default, but let
+   border utilities work, and drop the browser focus ring: the dial highlight
+   already shows which control is active. */
+button {
+  background-color: transparent;
+  border-style: solid;
+  border-width: 0;
+  color: inherit;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus,
+button:active {
+  outline: none;
+}
+
+/* Lists still scroll by touch and dial; just hide the desktop scrollbar. */
+* {
+  scrollbar-width: none;
+}
+::-webkit-scrollbar {
+  display: none;
+}
