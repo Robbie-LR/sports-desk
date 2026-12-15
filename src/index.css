@@ -26,3 +26,18 @@ button:active {
 ::-webkit-scrollbar {
   display: none;
 }
+
+/* The dial highlight: a white frame drawn inside the element. */
+.dial-focus {
+  box-shadow: inset 0 0 0 4px #fff;
+}
+
+/* Used when a panel's content changes (next team, next category, new stat). */
+.fade-in {
+  animation: fade-in 0.35s ease-out;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
