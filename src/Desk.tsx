@@ -355,7 +355,7 @@ const Desk: React.FC<{
                 className={`flex flex-col items-center justify-center text-center ${p.key === period?.key ? "bg-line" : ""}`}
               >
                 <span className={`font-bold ${number ? "text-[40px] leading-[46px]" : "text-[22px] leading-[46px]"}`}>{p.big}</span>
-                <span className={`text-[18px] leading-[23px] ${current ? "text-live" : "text-mute"}`}>{current ? league.nowText : p.small}</span>
+                <span className={`text-[18px] leading-[23px] ${current ? "text-live" : "text-mute"}`}>{(current && league.nowText) || p.small}</span>
               </Tap>
             );
           })}
@@ -526,18 +526,22 @@ const Desk: React.FC<{
   }
 
   // ---------- home ----------
-  const statTile = (i: number, title: string, s: Stat | undefined, sub: (s: Stat) => string) => (
-    <Tap selected={homeIdx === i} onClick={() => open(TILES[i])} className="h-[97px] pl-5 pr-6 flex items-center border-t border-line">
-      <div className="min-w-0">
+  // A long name, like "S. Gilgeous-Alexander", needs the whole line, so its team goes to the next one.
+  const statTile = (i: number, title: string, s: Stat | undefined, sub: (s: Stat) => string) => {
+    const letters = s?.player.length ?? 0, long = !!s && letters + s.abbr.length > 16;
+    return (
+      <Tap selected={homeIdx === i} onClick={() => open(TILES[i])} className="h-[97px] pl-5 pr-6 flex flex-col justify-center border-t border-line">
         <div className="text-[18px] leading-[22px] text-mute">{title}</div>
-        <div className="text-[20px] leading-[27px] font-bold truncate">
-          {s?.player} <span className="font-normal text-mute">{s?.abbr}</span>
+        <div className="flex items-center leading-[27px] font-bold">
+          <span className={`min-w-0 truncate ${letters > 18 ? "text-[17px]" : "text-[20px]"}`}>
+            {s?.player} {!long && <span className="font-normal text-mute">{s?.abbr}</span>}
+          </span>
+          <span className="!ml-auto pl-2 text-[30px]">{s?.value}</span>
         </div>
-        <div className="text-[18px] leading-[22px] text-mute truncate">{s && sub(s)}</div>
-      </div>
-      <span className="!ml-auto pl-2 text-[30px] font-bold">{s?.value}</span>
-    </Tap>
-  );
+        <div className="text-[18px] leading-[22px] text-mute truncate">{s && [long && s.abbr, sub(s)].filter(Boolean).join(" · ")}</div>
+      </Tap>
+    );
+  };
   const listed = games.filter((g) => g !== slides[slideNow]?.game).slice(0, HOME_GAMES);
 
   return (

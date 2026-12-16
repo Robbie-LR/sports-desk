@@ -1,25 +1,10 @@
 import { playoffRound, type League, type TopPlayer } from "../league";
 import { byDay } from "../schedule";
+import { counts, most, rowsOf } from "../tables";
 
-// ESPN lists a player's numbers in the order of the table's labels.
-type Row = { player: string; text: (label: string) => string; num: (label: string) => number };
-const rowsOf = (tables: any[], names: string[]): Row[] =>
-  tables
-    .filter((t) => names.includes(t.name))
-    .flatMap((t) =>
-      (t.athletes ?? []).map((a: any) => {
-        const text = (label: string) => String(a.stats?.[t.labels?.indexOf(label)] ?? "");
-        return { player: a.athlete?.shortName ?? a.athlete?.displayName ?? "?", text, num: (label: string) => Number(text(label)) || 0 };
-      }),
-    );
 const skaters = (tables: any[]) => rowsOf(tables, ["forwards", "defenses"]);
 const goalies = (tables: any[]) => rowsOf(tables, ["goalies"]);
 
-// The one with the most, or nobody while everyone is at zero.
-const most = <T>(list: T[], value: (x: T) => number): T | undefined => {
-  const best = list.reduce<T | undefined>((a, b) => (a === undefined || value(b) > value(a) ? b : a), undefined);
-  return best !== undefined && value(best) > 0 ? best : undefined;
-};
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const same = (player: string, text: string): TopPlayer => ({ player, text, long: text });
 const seconds = (time: string) => time.split(":").reduce((sum, part) => sum * 60 + Number(part), 0) || 0;
@@ -52,7 +37,7 @@ export const nhl: League = {
       total: (totals) => (totals.get("powerPlayOpportunities") ? `${totals.get("powerPlayGoals")}/${totals.get("powerPlayOpportunities")}` : ""),
       top: (tables) => {
         const p = most(skaters(tables), (x) => x.num("G") * 1.01 + x.num("A")); // as many points: more goals first
-        return p && same(p.player, [p.num("G") && `${p.num("G")} G`, p.num("A") && `${p.num("A")} A`].filter(Boolean).join(", "));
+        return p && same(p.player, counts([[p.num("G"), "G"], [p.num("A"), "A"]]));
       },
       season: { label: "Power play %", total: "powerPlayPct", leader: "points" },
       seasonPlayer: (value, numbers) => ({

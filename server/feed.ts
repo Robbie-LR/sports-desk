@@ -199,8 +199,13 @@ export class Feed {
         this.lastTeamsFetch = now;
       }
       if (now - this.lastLeadersFetch > LEADERS_EVERY_MS) {
-        state.leaders = await espn.leaders(league);
-        this.lastLeadersFetch = now;
+        // The scores don't depend on these, so without them carry on.
+        try {
+          state.leaders = await espn.leaders(league, this.teams);
+          this.lastLeadersFetch = now;
+        } catch (err) {
+          console.error(`[Sports Desk] ${league.name}: leaders failed:`, err);
+        }
       }
       const sb = await espn.scoreboard(league, picked ?? undefined);
       if (id !== this.loopId) return 0;

@@ -11,7 +11,7 @@ export type LeagueInfo = {
   short: string; // the same where there is little room, e.g. "College"
   logo: string;
   pickTitle: string; // title of the week or day picker, e.g. "Pick a week"
-  nowText: string; // marks the current one there, e.g. "This week"
+  nowText: string; // marks the current one there, e.g. "This week". Empty for days: it can be an earlier or later one
   emptyText: string; // e.g. "No games this week"
   pickerColumns: number;
   national: boolean; // the leaders are the country's rather than a league's

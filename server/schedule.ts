@@ -8,6 +8,7 @@ export type When = {
   later: string[]; // keys of the next ones after the current one, to find a team's next game
   instead?: string; // this isn't the one to show now: ask for this one
   long?: boolean; // it goes on for weeks, so its games are listed by date
+  over?: boolean; // the season has ended
 };
 
 export type Schedule = {
@@ -98,8 +99,9 @@ export const byWeekAndBowls: Schedule = {
 // Last night's scores stay until 11 AM Eastern, then the new day begins. Keys are dates
 // in Eastern time, which is what ESPN goes by: "2026-12-16".
 const NEW_DAY_HOUR = 11;
-const today = () =>
-  new Date(Date.now() - NEW_DAY_HOUR * 3_600_000).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+const dayInEast = (hoursAgo: number) =>
+  new Date(Date.now() - hoursAgo * 3_600_000).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+const today = () => dayInEast(NEW_DAY_HOUR);
 
 const PICKER_DAYS = 28; // four rows of seven, with the current day near the middle
 const DAYS_BEFORE = 13;
@@ -109,16 +111,30 @@ function dayPeriod(key: string): Period {
   const [y, m, d] = key.split("-").map(Number);
   const date = new Date(y, m - 1, d);
   const month = date.toLocaleDateString("en-US", { month: "short" });
-  return { key, label: `${weekday(date)} ${m}/${d}`, big: String(d), small: `${weekday(date)}, ${month}` };
+  return { key, label: `${weekday(date)} ${m}/${d}`, big: String(d), small: key === dayInEast(0) ? "Today" : `${weekday(date)}, ${month}` };
+}
+
+// The days with games. Baseball has so many that ESPN's calendar lists the days without instead.
+function gameDays(data: any): string[] {
+  const cal = data?.leagues?.[0];
+  const listed: string[] = (cal?.calendar ?? []).map((d: any) => String(d).slice(0, 10));
+  if (cal?.calendarIsWhitelist !== false) return listed;
+  const out: string[] = [];
+  const off = new Set(listed);
+  const end = Date.parse(cal.calendarEndDate) - 8 * 3_600_000; // it ends at night, on the date after the last day
+  for (let t = Date.parse(String(cal.calendarStartDate).slice(0, 10)); t <= end; t += 86_400_000) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    if (!off.has(day)) out.push(day);
+  }
+  return out;
 }
 
 export const byDay: Schedule = {
   day: () => "",
-  words: { pickTitle: "Pick a day", nowText: "Today", emptyText: "No games this day", pickerColumns: 7 },
+  words: { pickTitle: "Pick a day", nowText: "", emptyText: "No games this day", pickerColumns: 7 },
   query: (key) => `?dates=${(key ?? today()).replace(/-/g, "")}`,
   read: (data, asked) => {
-    // ESPN's calendar only has days with games.
-    const days: string[] = (data?.leagues?.[0]?.calendar ?? []).map((d: any) => String(d).slice(0, 10));
+    const days = gameDays(data);
     const now = today();
     // A safeguard, should games be added (such as the playoffs) before its calendar has them.
     if (!asked && data?.events?.length && !days.includes(now)) {
@@ -126,7 +142,8 @@ export const byDay: Schedule = {
       days.sort();
     }
     let at = days.findIndex((d) => d >= now);
-    if (at < 0) at = days.length - 1; // the season is over: show its last day
+    const over = at < 0;
+    if (over) at = days.length - 1; // show its last day
     const current = days[at] ?? now;
     const from = Math.max(0, Math.min(at - DAYS_BEFORE, days.length - PICKER_DAYS));
     return {
@@ -135,6 +152,7 @@ export const byDay: Schedule = {
       current,
       later: days.slice(at + 1, at + 1 + LATER_DAYS),
       instead: !asked && current !== now ? current : undefined,
+      over,
     };
   },
 };

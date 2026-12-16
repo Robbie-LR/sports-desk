@@ -16,10 +16,11 @@ export type League = {
   polls?: { type: string; title: string }[]; // rankings of teams, by ESPN's name for them
   tv?: (name: string) => string; // a shorter version of ESPN's list of channels
   note?: (headline: string) => string; // a shorter version of ESPN's name for a special game
-  situation?: (situation: any) => string; // extra line during a game, from ESPN's "situation"
+  situation?: (situation: any, detail: string) => string; // extra line during a game, from ESPN's "situation" and status
   // Before a game, ESPN's game page has the teams' season averages in some leagues ("game").
   // In others they need a request per team ("team").
   seasonStats: "game" | "team";
+  seasonLeaders?: "team"; // ask per team for the season's top players too, instead of taking the game page's
   stats: StatDef[]; // the rows under the score
   leaders: LeaderDef[];
   odds: OddsDef;
@@ -39,9 +40,18 @@ export type StatDef = {
   leader?: string;
   player?: (value: string, summary: string) => PlayerText;
   top?: (players: any[]) => TopPlayer | undefined;
-  // Before it: for the season so far. Here `top` gets hockey's goalies, who have their own list.
-  season: { label: string; total: string; leader?: string; top?: (goalies: any[]) => TopPlayer | undefined };
+  // Before it: for the season so far.
+  season: SeasonDef;
+  noStarters?: SeasonDef; // this instead, until one of the teams has named its starter
   seasonPlayer?: (value: string, numbers: Map<string, string>) => PlayerText; // `numbers`: by ESPN's abbreviation, e.g. "G"
+};
+
+// `starters` has hockey's goalies or baseball's starting pitcher, who have their own list at ESPN.
+export type SeasonDef = {
+  label: string;
+  total: string | ((totals: Map<string, string>, starters: any[]) => string); // ESPN's name, or how to work it out
+  leader?: string;
+  top?: (starters: any[]) => TopPlayer | undefined;
 };
 
 export type LeaderDef = {
@@ -55,6 +65,7 @@ export type OddsDef = {
   pages?: string[];
   // The season-long bets to show, by ESPN's name for them, besides the division winners.
   lists: { market: string; key: string; title: string; manyWin?: boolean }[]; // manyWin: more than one team can win it
+  divisionName?: (name: string) => string; // if the bets on divisions don't have the names in the standings
   // The bets shown for each favorite team. Once ESPN marks it as settled, "division" shows
   // Won, "playoffs" shows In, and all but "open" show Out.
   columns: { title: string; kind: "division" | "playoffs" | "title" | "open"; lists: string[] }[];
