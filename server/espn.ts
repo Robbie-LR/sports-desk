@@ -60,7 +60,7 @@ export async function teams(l: League): Promise<{ teams: Team[]; groups: TeamGro
       const ids = new Set(idsIn(c)), id = String(c.id), onWhite = l.group!.darkLogos.includes(id);
       return {
         name: String(c.shortName ?? c.name).replace("FBS Indep.", "Independents"),
-        logo: conferenceLogo(id, onWhite),
+        logo: conferenceLogo(l, id, onWhite),
         onWhite,
         // Shown with their names, so sorted by name.
         teams: all
@@ -74,9 +74,13 @@ export async function teams(l: League): Promise<{ teams: Team[]; groups: TeamGro
   return { teams: all.filter((t) => grouped.has(t.id)), groups };
 }
 
-const conferenceLogo = (id: string, onWhite: boolean) =>
-  // The Sun Belt only has the version for light backgrounds, which shows well on black too.
-  smallLogo(`https://a.espncdn.com/i/teamlogos/ncaa_conf/${onWhite || id === "37" ? "500" : "500-dark"}/${id}.png`);
+// Football's conferences have files with their number. There the Sun Belt only has the version
+// for light backgrounds, which shows well on black too.
+const conferenceLogo = (l: League, id: string, onWhite: boolean) => {
+  const { logos } = l.group!;
+  const file = logos ? logos[id] : `${onWhite || id === "37" ? "500" : "500-dark"}/${id}`;
+  return file ? smallLogo(`https://a.espncdn.com/i/teamlogos/ncaa_conf/${file}.png`) : "";
+};
 
 // ---------- games ----------
 
@@ -177,7 +181,9 @@ export type Scoreboard = When & {
 
 // The games of the current week or day, or those of the period with this key.
 export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
-  const load = (k?: string) => getJson(`${site(l)}/scoreboard${l.schedule.query(k)}`);
+  // College has up to 180 games in a day. Unless asked for them all, ESPN only gives a few.
+  const everyGame = l.group ? `&groups=${l.group.id}&limit=400` : "";
+  const load = (k?: string) => getJson(`${site(l)}/scoreboard${`${l.schedule.query(k)}${everyGame}`.replace(/^&/, "?")}`);
   let data = await load(key);
   let when = l.schedule.read(data, key);
   if (when.instead) {
@@ -372,7 +378,8 @@ const LEADERS_PER_LIST = 10;
 // it includes players with a game or two, and for college it has the smaller ones' players too.
 async function coreLeaders(l: League, teams: Team[]): Promise<any[]> {
   const { year } = (await getJson(core(l))).season;
-  const load = (y: number) => getJson(`${core(l)}/seasons/${y}/types/2/leaders?limit=50&qualified=true`).then((data) => ({ y, data }));
+  const limit = l.group ? 400 : 50; // in college most of the first ones play for smaller colleges
+  const load = (y: number) => getJson(`${core(l)}/seasons/${y}/types/2/leaders?limit=${limit}&qualified=true`).then((data) => ({ y, data }));
   const { y, data } = await load(year).catch(() => load(year - 1)); // before opening day: last season's
   const idOf = (x: any) => idIn(x.athlete?.$ref, "athletes");
   const teamOf = (x: any) => teams.find((t) => t.id === idIn(x.team?.$ref, "teams"));

@@ -67,8 +67,7 @@ export const byWeekAndBowls: Schedule = {
     return days > 6 || days < -6 ? `${start.getMonth() + 1}/${start.getDate()}` : weekday(start);
   },
   words: { ...byWeek.words, nowText: "Now" }, // the bowls are one "week" that takes six
-  // Without the limit ESPN leaves out most of the games.
-  query: (key) => `${byWeek.query(key) || "?"}&groups=80&limit=300`.replace("?&", "?"),
+  query: byWeek.query,
   read: (data, asked) => {
     const when = byWeek.read(data, asked);
     const post = data?.leagues?.[0]?.calendar?.find((part: any) => part.value === "3");

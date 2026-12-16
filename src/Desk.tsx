@@ -9,7 +9,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { DeskThing } from "@deskthing/client";
 import { slidesOf } from "../shared/slides";
 import { type DeskState, type Game, MSG, type Team } from "../shared/types";
-import { GameRow, GroupLogo, Header, LeagueLogo, LeagueTiles, Poll, ScoreLine, Shell, TEAM_ROTATE_MS, Tap, TeamLogo, TeamPanel, clamp, gameShades, wrap } from "./ui";
+import { fitSize } from "./fit";
+import { GameRow, GroupTiles, Header, LeagueLogo, LeagueTiles, Poll, ScoreLine, Shell, TEAM_ROTATE_MS, Tap, TeamLogo, TeamPanel, clamp, wrap } from "./ui";
 import { OddsOverviewRow, OddsPageView, oddsPages, oddsRows } from "./odds";
 import { teamShades } from "./teamColor";
 import { type HwAction, useHardware } from "./useHardware";
@@ -285,27 +286,11 @@ const Desk: React.FC<{
       return (
         <Shell>
           {header}
-          <div className="flex-1 grid grid-cols-4" style={{ gridAutoRows: "1fr" }}>
-            {groups.map((g, i) => {
-              const picked = g.teams.filter((abbr) => draft.includes(abbr)).length;
-              return (
-                <Tap
-                  key={g.name}
-                  selected={i === pickIdx}
-                  onClick={() => openGroup(i)}
-                  className={`flex flex-col items-center justify-center ${picked ? "bg-line" : ""}`}
-                >
-                  <GroupLogo group={g} size={72} />
-                  <span className="mt-1 text-[20px] leading-[25px] font-bold">{g.name}</span>
-                  <span className="text-[18px] leading-[22px] text-mute">{picked ? `${picked} picked` : `${g.teams.length} teams`}</span>
-                </Tap>
-              );
-            })}
-          </div>
+          <GroupTiles groups={groups} selected={pickIdx} picked={(g) => g.teams.filter((abbr) => draft.includes(abbr)).length} onPick={openGroup} />
         </Shell>
       );
     }
-    // A conference has up to 18 teams, so there is room for names. Few people know all 138
+    // A conference has up to 18 teams, so there is room for names. Few people know hundreds of
     // colleges by their abbreviation.
     const named = group !== null;
     return (
@@ -327,7 +312,8 @@ const Desk: React.FC<{
               >
                 <TeamLogo team={t} abbr={t.abbr} size={named ? 76 : 54} />
                 <span
-                  className={`max-w-full truncate mt-1 leading-[23px] ${named && t.short.length > 12 ? "text-[17px]" : "text-[19px]"} ${on ? "font-bold text-white" : "text-mute"}`}
+                  className={`max-w-full truncate mt-1 leading-[23px] ${on ? "font-bold text-white" : "text-mute"}`}
+                  style={{ fontSize: named ? fitSize(t.short, 112, 19) : 19 }}
                 >
                   {named ? t.short : t.abbr}
                 </span>
@@ -430,7 +416,7 @@ const Desk: React.FC<{
           {games.map((g, i) => {
             return (
               <div key={g.id} ref={i === listIdx ? selectedRef : undefined} className="relative">
-                <GameRow game={g} teams={teamMap} tint={gameShades(g, teamMap).deep} />
+                <GameRow game={g} teams={teamMap} />
                 {i === listIdx && <div className="dial-focus absolute top-0 left-0 w-full h-full pointer-events-none" />}
               </div>
             );

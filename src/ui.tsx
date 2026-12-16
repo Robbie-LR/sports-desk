@@ -10,6 +10,7 @@ import React, { useState } from "react";
 import { DeskThing } from "@deskthing/client";
 import type { Slide } from "../shared/slides";
 import type { Game, GameSide, LeaderList, LeagueInfo, SideStat, Team, TeamGroup } from "../shared/types";
+import { fitSize, textWidth } from "./fit";
 import { blendShades, matchupPair, teamShades } from "./teamColor";
 
 export const TEAM_ROTATE_MS = 30_000; // how long each favorite team stays on home
@@ -89,12 +90,52 @@ export const LeagueLogo: React.FC<{ league: LeagueInfo; size: number }> = ({ lea
   );
 
 // Without a fallback, as the conference's name is right below.
-export const GroupLogo: React.FC<{ group: TeamGroup; size: number }> = ({ group, size }) => {
+const GroupLogo: React.FC<{ group: TeamGroup; size: number }> = ({ group, size }) => {
   const logo = (s: number) => <Logo src={group.logo} alt={group.name} size={s} fallback={<div style={{ height: s }} />} />;
   if (!group.onWhite) return logo(size);
   return (
     <div className="rounded-full bg-white flex items-center justify-center" style={{ width: size, height: size }}>
       {logo(size * 0.76)}
+    </div>
+  );
+};
+
+// The team picker's first page: the conferences, all on one screen. Football has 11 of them,
+// basketball 32.
+export const GroupTiles: React.FC<{
+  groups: TeamGroup[];
+  selected: number;
+  picked: (g: TeamGroup) => number;
+  onPick: (i: number) => void;
+}> = ({ groups, selected, picked, onPick }) => {
+  const many = groups.length > 12;
+  return (
+    <div className="flex-1 grid" style={{ gridTemplateColumns: `repeat(${many ? 6 : 4}, minmax(0, 1fr))`, gridAutoRows: "1fr" }}>
+      {groups.map((g, i) => {
+        const n = picked(g);
+        return (
+          <Tap
+            key={g.name}
+            selected={i === selected}
+            onClick={() => onPick(i)}
+            className={`relative flex flex-col items-center justify-center ${n ? "bg-line" : ""}`}
+          >
+            {many ? (
+              <>
+                {g.logo && <GroupLogo group={g} size={38} />}
+                <span className={`whitespace-nowrap ${g.logo ? "text-[18px] leading-[22px]" : "text-[22px] font-bold"}`}>{g.name.replace("Mountain", "Mtn.")}</span>
+                {n > 0 && <span className="absolute top-[5px] right-[9px] text-[18px] leading-[22px] font-bold">{n}</span>}
+              </>
+            ) : (
+              <>
+                <GroupLogo group={g} size={72} />
+                <span className="mt-1 text-[20px] leading-[25px] font-bold">{g.name}</span>
+                <span className="text-[18px] leading-[22px] text-mute">{n ? `${n} picked` : `${g.teams.length} teams`}</span>
+              </>
+            )}
+          </Tap>
+        );
+      })}
     </div>
   );
 };
@@ -110,8 +151,9 @@ export const LeagueTiles: React.FC<{
   onPick: (key: string) => void;
 }> = ({ title, right, leagues, selected, current, note, onPick }) => {
   const n = leagues.length;
-  const cols = n <= 3 ? n : n === 4 ? 2 : 3;
+  const cols = n <= 3 ? n : n === 4 ? 2 : n <= 6 ? 3 : 4;
   const big = n <= 3; // one row
+  const narrow = cols === 4; // long names take two lines, so all get that height to keep the logos level
   return (
     <Shell>
       <Header title={title} right={right} />
@@ -124,7 +166,7 @@ export const LeagueTiles: React.FC<{
             className={`flex flex-col items-center justify-center ${l.key === current ? "bg-line" : ""}`}
           >
             <LeagueLogo league={l} size={big ? 150 : 112} />
-            <span className={`font-bold text-center ${big ? "mt-5 text-[30px] leading-[36px]" : "mt-3 text-[26px] leading-[32px]"}`}>{l.name}</span>
+            <span className={`font-bold text-center ${big ? "mt-5 text-[30px] leading-[36px]" : "mt-3 text-[26px] leading-[32px]"} ${narrow ? "h-[64px] px-2" : ""}`}>{l.name}</span>
             {note && <span className="mt-1 text-[20px] leading-[25px] text-mute">{note(l.key)}</span>}
           </Tap>
         ))}
@@ -350,16 +392,23 @@ export const ScoreLine: React.FC<{ game: Game }> = ({ game }) => {
   // Before the game the spread stands where the favorite's score will be.
   const [favorite, spread] = (game.state === "pre" && game.odds?.line.split(" ")) || [];
   const before = game.state === "pre";
-  const side = (s: GameSide) => (
-    <div className={`flex items-baseline w-[94px] mr-[10px] ${hasLost(game, s) ? "text-mute font-normal" : "font-bold"}`}>
-      <span className={s.abbr.length < 4 ? "" : before ? "text-[17px]" : "text-[19px]"}>{s.abbr}</span>
-      {before ? (
-        <span className={`!ml-auto font-normal text-mute ${s.abbr.length < 4 ? "text-[18px]" : "text-[17px]"}`}>{s.abbr === favorite ? spread : ""}</span>
-      ) : (
-        <span className="!ml-auto">{s.score}</span>
-      )}
-    </div>
-  );
+  // The row is 246px wide. Each team gets 94px, or less if the status is long, such as "F/2OT".
+  const width = Math.min(94, Math.floor((246 - textWidth(game.brief, false) * 18) / 2) - 10);
+  const side = (s: GameSide) => {
+    const number = before ? (s.abbr === favorite && spread) || "" : s.score;
+    // The name gives way first, down to 16px, then the number, with 7px between them.
+    const numberWidth = textWidth(number, !before);
+    const name = Math.max(16, fitSize(s.abbr, width - 7 - numberWidth * (before ? 18 : 22), 22));
+    const numberSize = Math.min(before ? 18 : 22, Math.floor((width - 7 - textWidth(s.abbr) * name) / (numberWidth || 1)));
+    return (
+      <div className={`shrink-0 flex items-baseline mr-[10px] ${hasLost(game, s) ? "text-mute font-normal" : "font-bold"}`} style={{ width }}>
+        <span style={{ fontSize: name }}>{s.abbr}</span>
+        <span className={`!ml-auto ${before ? "font-normal text-mute" : ""}`} style={{ fontSize: numberSize }}>
+          {number}
+        </span>
+      </div>
+    );
+  };
   return (
     <div className="flex items-center h-[38px] text-[22px]">
       {side(game.away)}
@@ -407,25 +456,41 @@ export const Poll: React.FC<{ list: LeaderList; teams: Map<string, Team>; favs: 
 );
 
 // One game as a full-width row on the Scores screen. With `league`, its logo is shown too.
-export const GameRow: React.FC<{ game: Game; teams: Map<string, Team>; tint?: string; league?: LeagueInfo }> = ({ game, teams, tint, league }) => {
+// Drawn again only if something in it changed: college basketball has up to 180 games in a day,
+// too many to go through for every step of the dial.
+export const GameRow = React.memo<{ game: Game; teams: Map<string, Team>; league?: LeagueInfo }>(({ game, teams, league }) => {
+  // In college there can be a long name, a ranking and a score of three digits: "20 CONN 112".
+  // Both names get the size that fits the longer one: 174px, less 10 between name and score.
+  const nameSize = (score: number) => {
+    const fits = (s: GameSide) => {
+      const rank = s.rank ? textWidth(`${s.rank}`, false) * 0.74 : 0;
+      const room = 164 - (s.rank ? 6 : 0) - textWidth(s.score) * score;
+      return Math.floor(room / (textWidth(s.abbr) + rank));
+    };
+    return Math.min(28, fits(game.away), fits(game.home));
+  };
+  const scoreSize = game.state === "pre" || nameSize(42) > 22 ? 42 : 35;
+  const name = game.state === "pre" ? 28 : nameSize(scoreSize);
   const side = (s: GameSide) => (
-    <div className="flex items-center w-[262px]">
+    <div className="flex items-center w-[262px] shrink-0">
       <TeamLogo team={teams.get(s.abbr)} abbr={s.abbr} size={52} />
       <div className="ml-4">
-        <div className="text-[28px] leading-[32px] font-bold whitespace-nowrap">
+        <div className="leading-[32px] font-bold whitespace-nowrap" style={{ fontSize: name }}>
           <Abbr side={s} />
         </div>
         <div className="text-[18px] leading-[22px] text-mute">{s.record}</div>
       </div>
       {game.state !== "pre" && (
-        <span className={`!ml-auto pr-9 text-[42px] font-bold ${hasLost(game, s) ? "text-mute" : ""}`}>{s.score}</span>
+        <span className={`!ml-auto pr-5 font-bold ${hasLost(game, s) ? "text-mute" : ""}`} style={{ fontSize: scoreSize }}>
+          {s.score}
+        </span>
       )}
     </div>
   );
   return (
     <div
       className="w-full h-[84px] pl-6 pr-3 flex items-center border-b border-line"
-      style={{ background: tint }}
+      style={{ background: gameShades(game, teams).deep }}
     >
       {side(game.away)}
       {side(game.home)}
@@ -436,8 +501,8 @@ export const GameRow: React.FC<{ game: Game; teams: Map<string, Team>; tint?: st
         </div>
         {game.note ? (
           <>
-            <div>{oddsText(game)}</div>
-            <div className="max-w-[210px] truncate">{shortNote(game)}</div>
+            <div style={{ fontSize: Math.min(18, Math.floor(190 / (textWidth(oddsText(game), false) || 1))) }}>{oddsText(game)}</div>
+            <div className="max-w-[190px] truncate">{shortNote(game)}</div>
           </>
         ) : (
           <>
@@ -448,7 +513,7 @@ export const GameRow: React.FC<{ game: Game; teams: Map<string, Team>; tint?: st
       </div>
     </div>
   );
-};
+});
 
 // Favorites that aren't playing, as such a row. Their names only fit up to four.
 export const OffRow: React.FC<{ slide: Slide; league?: LeagueInfo }> = ({ slide: { off = [], bye }, league }) => (

@@ -8,7 +8,7 @@
 export type LeagueInfo = {
   key: string; // e.g. "nfl"
   name: string; // e.g. "College football"
-  short: string; // the same where there is little room, e.g. "College"
+  short: string; // the same where there is little room, e.g. "NCAAF"
   logo: string;
   pickTitle: string; // title of the week or day picker, e.g. "Pick a week"
   nowText: string; // marks the current one there, e.g. "This week". Empty for days: it can be an earlier or later one
@@ -31,14 +31,14 @@ export type Team = {
 // The team picker's pages, in leagues with too many teams for one screen: the conferences.
 export type TeamGroup = {
   name: string;
-  logo: string;
+  logo: string; // empty if there is none
   onWhite: boolean; // the logo is too dark for the black background
   teams: string[]; // team abbreviations
 };
 
 export type GameSide = {
   abbr: string;
-  rank?: number; // only for the top 25 in college
+  rank?: number; // only in college: the place in the top 25, or in basketball's national tournament the seed
   score: string;
   record: string; // e.g. "8-4"
 };

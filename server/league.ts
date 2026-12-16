@@ -11,8 +11,9 @@ export type League = {
   schedule: Schedule; // by week or by day
   rename?: Record<string, string>; // team abbreviations to show instead of ESPN's
   // For college: only the teams in this group of ESPN's, picked by conference. ESPN numbers
-  // the conferences; `darkLogos` has the ones whose logo can't be seen on black.
-  group?: { id: string; darkLogos: string[] };
+  // the conferences. `logos` has their files on its image server, if those don't have the same
+  // numbers, and `darkLogos` the conferences whose logo can't be seen on black.
+  group?: { id: string; logos?: Record<string, string>; darkLogos: string[] };
   polls?: { type: string; title: string }[]; // rankings of teams, by ESPN's name for them
   tv?: (name: string) => string; // a shorter version of ESPN's list of channels
   note?: (headline: string) => string; // a shorter version of ESPN's name for a special game

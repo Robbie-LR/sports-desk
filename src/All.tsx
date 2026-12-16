@@ -7,7 +7,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AllState, MyGame, Team } from "../shared/types";
 import type { Screen as LeagueScreen } from "./Desk";
-import { GameRow, Header, LeagueLogo, LeagueTiles, OffLine, OffRow, ScoreLine, Shell, TEAM_ROTATE_MS, Tap, TeamPanel, clamp, gameShades, wrap } from "./ui";
+import { GameRow, Header, LeagueLogo, LeagueTiles, OffLine, OffRow, ScoreLine, Shell, TEAM_ROTATE_MS, Tap, TeamPanel, clamp, wrap } from "./ui";
 import { type HwAction, useHardware } from "./useHardware";
 
 type Screen = "home" | "myteam" | "list" | "leagues" | "teams";
@@ -173,7 +173,7 @@ const All: React.FC<{
             const logo = info.get(m.league);
             return (
               <div key={keyOf(m)} ref={i === listIdx ? selected : undefined} onClick={() => openGame(i)} className="relative">
-                {m.game ? <GameRow game={m.game} teams={map} tint={gameShades(m.game, map).deep} league={logo} /> : <OffRow slide={m} league={logo} />}
+                {m.game ? <GameRow game={m.game} teams={map} league={logo} /> : <OffRow slide={m} league={logo} />}
                 {i === listIdx && <div className="dial-focus absolute top-0 left-0 w-full h-full pointer-events-none" />}
               </div>
             );
