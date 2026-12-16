@@ -1,0 +1,154 @@
+// Data shapes shared by the PC side (server/) and the Car Thing screen (src/).
+// The server trims ESPN's large feeds down to these small objects before sending,
+// so the Car Thing only ever receives a few KB per update.
+//
+// Nothing here belongs to one league. Wording and layout that differ between leagues are
+// sent along in LeagueInfo, so the screen code never has to ask which league it is showing.
+
+export type LeagueInfo = {
+  key: string; // e.g. "nfl"
+  name: string; // e.g. "NFL"
+  logo: string;
+  pickTitle: string; // title of the week or day picker, e.g. "Pick a week"
+  nowText: string; // marks the current one there, e.g. "This week"
+  emptyText: string; // e.g. "No games this week"
+  pickerColumns: number;
+};
+
+export type Team = {
+  id: string;
+  abbr: string;
+  name: string; // e.g. "Kansas City Chiefs"
+  short: string; // e.g. "Chiefs"
+  color: string; // hex without '#'
+  alt: string; // second team color, hex without '#'
+  logo: string; // remote URL of the version made for dark backgrounds; the client loads it through DeskThing.useProxy()
+};
+
+export type GameSide = {
+  abbr: string;
+  score: string;
+  record: string; // e.g. "8-4"
+};
+
+export type GameState = "pre" | "in" | "post";
+
+// One team's number in a category, and its top player. For a game that hasn't started
+// these are for the season so far.
+export type SideStat = {
+  total: string; // the team's, e.g. "210"
+  player: string; // e.g. "J. Goff"
+  text: string; // the player's numbers, short enough for home, e.g. "287 · 3 TD"
+  long: string; // the same for the full screen, e.g. "287 yds, 3 TD"
+};
+
+export type StatLine = {
+  label: string; // e.g. "Passing yards" or "Season passing yards"
+  away: SideStat;
+  home: SideStat;
+};
+
+// The betting line before the game. It stays the same once the game starts.
+export type Odds = {
+  line: string; // favorite and spread, e.g. "BUF -2.5"
+  total: string; // over/under, e.g. "55.5"
+  awayMl: string; // moneylines, e.g. "+124"
+  homeMl: string;
+};
+
+export type Game = {
+  id: string;
+  state: GameState;
+  detail: string; // ESPN's short status text, e.g. "1:24 - 1st", "Final"
+  brief: string; // the same for a narrow column, e.g. "1st", "F", "Sat"
+  day: string; // start in the PC's time zone, e.g. "Sat 12/19"
+  time: string; // e.g. "7:20 PM", or "TBD"
+  home: GameSide;
+  away: GameSide;
+  situation: string; // live games only, e.g. "3rd & 7 at PIT 30"
+  tv: string; // e.g. "ESPN"
+  stats: StatLine[]; // only for the favorites' games
+  odds?: Odds;
+};
+
+export type LeaderRow = { player: string; abbr: string; value: string };
+export type LeaderList = {
+  title: string; // e.g. "Passing yards"
+  rows: LeaderRow[]; // in rank order, the league leader first
+};
+
+// What the games are grouped by: a week in the NFL, a day in the NBA.
+export type Period = {
+  key: string;
+  label: string; // e.g. "Week 14" or "Wed 12/16"
+  big: string; // the same for a cell of the picker, e.g. "14" or "16"
+  small: string; // the line under it, e.g. "Dec 9-15" or "Wed, Dec"
+};
+
+// Season-long betting odds, e.g. who wins the Super Bowl.
+export type OddsEntry = {
+  abbr: string; // the team, or the player's team
+  player?: string; // e.g. "B. Purdy"; missing when the bet is on a team
+  odds: string; // e.g. "+280"
+};
+
+export type OddsList = {
+  key: string; // "superbowl", "mvp", ...
+  title: string; // e.g. "Super Bowl"
+  entries: OddsEntry[]; // most likely first
+  partial: boolean; // true if the favorite is missing, which happens once a bet is nearly settled
+};
+
+export type DivisionOdds = {
+  name: string; // e.g. "NFC North"
+  entries: OddsEntry[];
+  note: string; // e.g. "SF clinched", empty if the odds say it all
+};
+
+export type SeasonOdds = {
+  source: string; // the sportsbook, e.g. "DraftKings"
+  updatedText: string; // local clock text, e.g. "9:13 PM"
+  divisions: DivisionOdds[]; // one conference after the other
+  lists: OddsList[];
+  columns: string[]; // the bets shown side by side for each favorite team, e.g. "Division"
+  byTeam: Record<string, string[]>; // each team's odds in those columns, or "Won", "In", "Out", "-"
+};
+
+// Everything about one league.
+export type LeagueState = {
+  periods: Period[]; // the weeks or days that can be picked
+  period: Period | null; // the one whose games are below
+  currentPeriod: string; // key of the one being played now
+  updatedText: string; // time of the last successful update, e.g. "9:13 PM". Made on the PC
+  // because the Car Thing's clock is set to UTC and its browser can't format times.
+  teams: Team[];
+  games: Game[];
+  nextGames: Game[]; // for favorites not playing in the current period (only in leagues that play by day)
+  byes: string[]; // abbreviations of the teams on bye
+  leaders: LeaderList[];
+  seasonOdds?: SeasonOdds; // missing until it has loaded
+  error?: string;
+};
+
+// How far the dial moves in lists. See useHardware.ts.
+export type ScrollSpeed = "slow" | "normal" | "fast" | "faster";
+
+export type DeskState = LeagueState & {
+  session: number; // when this copy of the PC side started; the newest one wins
+  league: LeagueInfo; // the league all of this is about
+  leagues: LeagueInfo[]; // all that can be opened
+  scroll: ScrollSpeed;
+  favorites: string[]; // team abbreviations
+  favoritesReady: boolean; // false until the saved picks have loaded, so "not loaded
+  // yet" is never mistaken for "no teams picked"
+};
+
+// Message names used in DeskThing.send / DeskThing.on on both sides.
+export const MSG = {
+  STATE: "deskState", // server -> client, payload: DeskState
+  GET: "get", // client -> server, request: "open" (the app was just opened, so start with the
+  // league from the settings) or "state" (send everything again)
+  SET: "set", // client -> server, request: "league" (payload: its key), "favorites" (payload:
+  // { league, teams }), "period" (payload: a Period key), or "active" (someone is using the
+  // screen, so stay on the picked period)
+} as const;

@@ -1,16 +1,15 @@
-// Reads NFL data from ESPN's public site API and trims it to the shapes in shared/nfl.ts.
-// The API is free and keyless but UNOFFICIAL and undocumented, so everything that knows
-// its formats lives in this file.
-import type { DivisionOdds, Game, GameState, Leader, Odds, OddsEntry, OddsList, SeasonOdds, SideStat, StatLine, Team, Week } from "../shared/nfl";
+// Reads one league's data from ESPN's public site API and trims it to the shapes in
+// shared/types.ts. The API is free and keyless but UNOFFICIAL and undocumented, so
+// everything that knows its formats lives in this file, schedule.ts and leagues/.
+import type { DivisionOdds, Game, GameState, LeaderList, Odds, OddsEntry, OddsList, SeasonOdds, SideStat, StatLine, Team } from "../shared/types";
+import type { League } from "./league";
+import type { When } from "./schedule";
 
-const BASE = "https://site.api.espn.com/apis/site/v2/sports/football/nfl";
-const CORE = "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl";
-const STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/football/nfl/standings?level=3";
-const LEADERS_URL =
-  "https://site.web.api.espn.com/apis/site/v3/sports/football/nfl/leaders?seasontype=2&limit=10";
+const site = (l: League) => `https://site.api.espn.com/apis/site/v2/sports/${l.sport}/${l.key}`;
+const core = (l: League) => `https://sports.core.api.espn.com/v2/sports/${l.sport}/leagues/${l.key}`;
 
 async function getJson(url: string): Promise<any> {
-  const res = await fetch(url, { headers: { "User-Agent": "NFL-Desk-DeskThing-App" } });
+  const res = await fetch(url, { headers: { "User-Agent": "Sports-Desk-DeskThing-App" } });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return res.json();
 }
@@ -21,25 +20,31 @@ async function getJson(url: string): Promise<any> {
 const smallLogo = (href: string) =>
   href.replace(/^https:\/\/a\.espncdn\.com(\/i\/.+\.png)$/, "https://a.espncdn.com/combiner/i?img=$1&w=200&h=200");
 
-export async function teams(): Promise<Team[]> {
-  const data = await getJson(`${BASE}/teams`);
+export const leagueLogo = (l: League) => smallLogo(`https://a.espncdn.com/i/teamlogos/leagues/500-dark/${l.key}.png`);
+
+const renamed = (l: League, abbr: string | undefined) => (abbr && l.rename?.[abbr]) ?? abbr ?? "";
+
+export async function teams(l: League): Promise<Team[]> {
+  const data = await getJson(`${site(l)}/teams`);
   const list: any[] = data?.sports?.[0]?.leagues?.[0]?.teams ?? [];
   return list
     .map(({ team: t }) => ({
       id: String(t.id),
-      abbr: t.abbreviation,
+      abbr: renamed(l, t.abbreviation),
       name: t.displayName,
       short: t.shortDisplayName ?? t.name,
       color: t.color ?? "444444",
       alt: t.alternateColor ?? "",
-      logo: smallLogo((t.logos?.find((l: any) => l.rel?.includes("dark")) ?? t.logos?.[0])?.href ?? ""),
+      logo: smallLogo((t.logos?.find((x: any) => x.rel?.includes("dark")) ?? t.logos?.[0])?.href ?? ""),
     }))
     .sort((a, b) => a.abbr.localeCompare(b.abbr));
 }
 
-// Kickoff in this PC's time zone. The Car Thing can't do this itself: its clock is set
-// to UTC and its browser can't format times.
-function kickoff(date: string | undefined, timeKnown: boolean): { day: string; time: string } {
+// ---------- games ----------
+
+// Start of a game in this PC's time zone. The Car Thing can't do this itself: its clock is
+// set to UTC and its browser can't format times.
+function startText(date: string | undefined, timeKnown: boolean): { day: string; time: string } {
   const d = new Date(date ?? "");
   if (isNaN(d.getTime())) return { day: "", time: "TBD" };
   const weekday = d.toLocaleDateString("en-US", { weekday: "short" });
@@ -49,54 +54,54 @@ function kickoff(date: string | undefined, timeKnown: boolean): { day: string; t
   };
 }
 
+// Very short status for the narrow scores column: "F", "3rd", "Half", "Sat" or "7:30".
+function briefStatus(l: League, state: GameState, detail: string, start: { day: string; time: string }): string {
+  if (state === "pre") return l.schedule.sameDay ? start.time.split(" ")[0] : start.day.split(" ")[0];
+  if (state === "in") return detail.replace("Halftime", "Half").split(" ").pop() ?? "";
+  if (/postponed|cancel/i.test(detail)) return "PPD";
+  return /OT/.test(detail) ? detail.replace("Final", "F") : "F";
+}
+
 const moneyline = (v: unknown) => {
   const n = Number(v);
   return v == null || v === "" || !isFinite(n) ? "" : n > 0 ? `+${n}` : String(n);
 };
 
-// Every week that can be picked: the regular season, plus each playoff round once it
-// begins (before that ESPN only has placeholders for its games).
-function listWeeks(data: any): Week[] {
-  const out: Week[] = [];
-  for (const part of data?.leagues?.[0]?.calendar ?? []) {
-    if (part.value !== "2" && part.value !== "3") continue;
-    for (const e of part.entries ?? []) {
-      if (part.value === "3" && !(Date.parse(e.startDate) <= Date.now())) continue;
-      const label = String(e.alternateLabel ?? e.label).replace(" Round", "").replace("Conference Championship", "Conf. Champ.");
-      out.push({ key: `${part.value}-${e.value}`, label, dates: e.detail ?? "" });
-    }
+// "BUF -2.5", with the abbreviation we use for that team.
+const lineText = (l: League, details: string) => details.replace(/^\S+/, (abbr) => renamed(l, abbr));
+
+export type Scoreboard = When & { season: number; games: Game[]; byes: string[]; starts: number[] };
+
+// The games of the current week or day, or those of the period with this key.
+export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
+  const load = (k?: string) => getJson(`${site(l)}/scoreboard${l.schedule.query(k)}`);
+  let data = await load(key);
+  let when = l.schedule.read(data, key);
+  if (when.instead) {
+    data = await load(when.instead);
+    when = { ...l.schedule.read(data, when.instead), instead: undefined };
   }
-  return out;
-}
 
-export type Scoreboard = { season: number; week: Week | null; weeks: Week[]; games: Game[]; byes: string[]; starts: number[] };
-
-// The current week's games, or those of the week with this key.
-export async function scoreboard(weekKey?: string): Promise<Scoreboard> {
-  const [type, n] = weekKey?.split("-") ?? [];
-  const data = await getJson(`${BASE}/scoreboard${weekKey ? `?seasontype=${type}&week=${n}` : ""}`);
-  const weeks = listWeeks(data);
-  const key = `${data?.season?.type}-${data?.week?.number}`;
-  // The preseason isn't in the list, so it gets a plain label.
-  const week = weeks.find((w) => w.key === key) ?? (data?.week?.number ? { key, label: `Week ${data.week.number}`, dates: "" } : null);
   const starts: number[] = [];
   const games: Game[] = (data?.events ?? []).map((ev: any) => {
     const comp = ev.competitions?.[0] ?? {};
     const side = (homeAway: string) => {
       const c = (comp.competitors ?? []).find((x: any) => x.homeAway === homeAway) ?? {};
       return {
-        abbr: c.team?.abbreviation ?? "?",
+        abbr: renamed(l, c.team?.abbreviation) || "?",
         score: c.score ?? "",
         record: c.records?.[0]?.summary ?? "",
       };
     };
     const state = (ev.status?.type?.state ?? "pre") as GameState;
     if (state === "pre" && ev.date) starts.push(Date.parse(ev.date));
+    const detail = ev.status?.type?.shortDetail ?? "";
+    const start = startText(ev.date, comp.timeValid !== false);
 
     // Only upcoming games: once a game starts, odds here would be live ones.
     const line = state === "pre" ? comp.odds?.find((o: any) => o?.details) : undefined;
     const odds: Odds | undefined = line && {
-      line: line.details,
+      line: lineText(l, line.details),
       total: line.overUnder != null ? String(line.overUnder) : "",
       awayMl: moneyline(line.moneyline?.away?.close?.odds),
       homeMl: moneyline(line.moneyline?.home?.close?.odds),
@@ -104,120 +109,92 @@ export async function scoreboard(weekKey?: string): Promise<Scoreboard> {
     return {
       id: String(ev.id),
       state,
-      detail: ev.status?.type?.shortDetail ?? "",
-      ...kickoff(ev.date, comp.timeValid !== false),
+      detail,
+      brief: briefStatus(l, state, detail, start),
+      ...start,
       home: side("home"),
       away: side("away"),
-      situation: state === "in" ? comp.situation?.downDistanceText ?? "" : "",
+      situation: state === "in" && comp.situation ? l.situation?.(comp.situation) ?? "" : "",
       tv: comp.broadcast ?? "",
       stats: [],
       odds,
     };
   });
-  const byes = (data?.week?.teamsOnBye ?? []).map((t: any) => t.abbreviation).filter(Boolean);
-  return { season: data?.season?.year, week, weeks, games, byes, starts };
+  const byes = (data?.week?.teamsOnBye ?? []).map((t: any) => renamed(l, t.abbreviation)).filter(Boolean);
+  return { ...when, season: data?.season?.year ?? data?.leagues?.[0]?.season?.year, games, byes, starts };
 }
 
-// The last line before kickoff, for a game that has started or finished. ESPN lists
+// The last line before the start, for a game that has started or finished. ESPN lists
 // in-game odds as a separate "Live Odds" provider, which is skipped.
-export async function closingOdds(gameId: string): Promise<Odds | undefined> {
-  const data = await getJson(`${CORE}/events/${gameId}/competitions/${gameId}/odds`);
+export async function closingOdds(l: League, gameId: string): Promise<Odds | undefined> {
+  const data = await getJson(`${core(l)}/events/${gameId}/competitions/${gameId}/odds`);
   const o = (data?.items ?? []).find((i: any) => i.details && !/live/i.test(i.provider?.name ?? ""));
   if (!o) return undefined;
   return {
-    line: o.details,
+    line: lineText(l, o.details),
     total: o.overUnder != null ? String(o.overUnder) : "",
     awayMl: moneyline(o.awayTeamOdds?.moneyLine),
     homeMl: moneyline(o.homeTeamOdds?.moneyLine),
   };
 }
 
-// Yards for each team. Team passing is net of sacks, which is how the NFL counts it,
-// so it can be lower than the quarterback's own total.
-const STATS = [
-  { label: "Passing", team: "netPassingYards", player: "passingYards" },
-  { label: "Rushing", team: "rushingYards", player: "rushingYards" },
-  { label: "Receiving", team: "receivingYards", player: "receivingYards" },
-];
+const byName = (stats: any[] | undefined) =>
+  new Map<string, string>((stats ?? []).map((s: any) => [s.name, String(s.displayValue ?? "")]));
 
-async function seasonTotals(teamId: string): Promise<Map<string, string>> {
-  const data = await getJson(`${BASE}/teams/${teamId}/statistics`);
-  const out = new Map<string, string>();
-  for (const cat of data?.results?.stats?.categories ?? [])
-    for (const s of cat.stats ?? []) out.set(s.name, String(s.displayValue ?? ""));
-  return out;
+async function seasonTotals(l: League, teamId: string): Promise<Map<string, string>> {
+  const data = await getJson(`${site(l)}/teams/${teamId}/statistics`);
+  return byName((data?.results?.stats?.categories ?? []).flatMap((cat: any) => cat.stats ?? []));
 }
 
-// Both teams' passing, rushing and receiving yards, with each team's top player:
-// from the game itself, or for the season so far if it hasn't started.
-export async function matchup(game: Game): Promise<StatLine[]> {
-  const data = await getJson(`${BASE}/summary?event=${game.id}`);
-  const of = (list: any[] | undefined, abbr: string) => (list ?? []).find((x) => x.team?.abbreviation === abbr);
+// Both teams' numbers with each team's top player: from the game itself, or for the season
+// so far if it hasn't started.
+export async function matchup(l: League, game: Game): Promise<StatLine[]> {
+  const data = await getJson(`${site(l)}/summary?event=${game.id}`);
+  const of = (list: any[] | undefined, abbr: string) => (list ?? []).find((x) => renamed(l, x.team?.abbreviation) === abbr);
+  const before = game.state === "pre";
 
   const side = async (abbr: string): Promise<SideStat[]> => {
     const box = of(data?.boxscore?.teams, abbr);
-    let totals: Map<string, string>;
-    if (game.state === "pre") {
-      totals = box?.team?.id ? await seasonTotals(box.team.id) : new Map();
-    } else {
-      totals = new Map((box?.statistics ?? []).map((s: any) => [s.name, String(s.displayValue ?? "")]));
-      // Team receiving is only in the players' table.
-      const rec = of(data?.boxscore?.players, abbr)?.statistics?.find((s: any) => s.name === "receiving");
-      totals.set("receivingYards", rec?.totals?.[rec.labels?.indexOf("YDS")] ?? "");
-    }
+    const totals =
+      before && l.seasonStats === "team"
+        ? box?.team?.id ? await seasonTotals(l, box.team.id) : new Map<string, string>()
+        : byName(box?.statistics);
+    const players: any[] = of(data?.boxscore?.players, abbr)?.statistics ?? [];
     const leaders: any[] = of(data?.leaders, abbr)?.leaders ?? [];
-    return STATS.map((s) => {
-      const top = leaders.find((l) => l.name === s.player)?.leaders?.[0];
+    return l.stats.map((s) => {
+      const top = leaders.find((x) => x.name === (before ? s.season.leader : s.leader))?.leaders?.[0];
+      const value = String(top?.displayValue ?? "");
       return {
-        total: totals.get(s.team) ?? "",
+        total: before ? totals.get(s.season.total) ?? "" : s.total(totals, players),
         player: top?.athlete?.shortName ?? top?.athlete?.displayName ?? "",
-        text: String(top?.displayValue ?? ""),
+        ...(before ? s.seasonPlayer(value) : s.player(value, String(top?.summary ?? ""))),
       };
     });
   };
 
   const [away, home] = await Promise.all([side(game.away.abbr), side(game.home.abbr)]);
-  return STATS.map((s, i) => ({ label: s.label, away: away[i], home: home[i] })).filter(
-    (s) => s.away.total || s.home.total || s.away.player || s.home.player,
-  );
+  return l.stats
+    .map((s, i) => ({ label: before ? s.season.label : s.label, away: away[i], home: home[i] }))
+    .filter((s) => s.away.total || s.home.total || s.away.player || s.home.player);
 }
 
-export async function leaders(): Promise<Leader[]> {
-  const data = await getJson(LEADERS_URL);
+export async function leaders(l: League): Promise<LeaderList[]> {
+  const data = await getJson(`https://site.web.api.espn.com/apis/site/v3/sports/${l.sport}/${l.key}/leaders?seasontype=2&limit=10`);
   const cats: any[] = data?.leaders?.categories ?? [];
-  const out: Leader[] = [];
-  for (const cat of cats) {
-    (cat.leaders ?? []).forEach((l: any, i: number) => {
-      out.push({
-        category: cat.displayName,
-        player: l.athlete?.shortName ?? l.athlete?.displayName ?? "?",
-        teamAbbr: l.team?.abbreviation ?? "",
-        value: l.displayValue ?? String(l.value ?? ""),
-        rank: i + 1,
-      });
-    });
-  }
-  return out;
+  return l.leaders
+    .map(({ name, title, format }) => ({
+      title,
+      rows: (cats.find((c) => c.name === name)?.leaders ?? []).map((x: any) => ({
+        player: x.athlete?.shortName ?? x.athlete?.displayName ?? "?",
+        abbr: renamed(l, x.team?.abbreviation),
+        value: format ? format(x) : x.displayValue ?? String(x.value ?? ""),
+      })),
+    }))
+    .filter((c) => c.rows.length);
 }
 
 // ---------- season odds ----------
 
-// The season-long bets to show, by ESPN's name for them, besides the division winners.
-// Left out: Coach of the Year and Offensive Rookie, whose favorites ESPN doesn't list.
-const ODDS_LISTS: { market: string; key: string; title: string }[] = [
-  { market: "Super Bowl Winner", key: "superbowl", title: "Super Bowl" },
-  { market: "AFC Champion", key: "afc", title: "AFC champion" },
-  { market: "NFC Champion", key: "nfc", title: "NFC champion" },
-  { market: "NFL - To Make the Playoffs", key: "playoffs", title: "Make the playoffs" },
-  { market: "NFL - Team To Win Most Games (reg. season)", key: "record", title: "Best record" },
-  { market: "Regular Season MVP", key: "mvp", title: "MVP" },
-  { market: "Offensive Player of the Year", key: "opoy", title: "Offensive player" },
-  { market: "Defensive Player of the Year", key: "dpoy", title: "Defensive player" },
-  { market: "Defensive Rookie of the Year", key: "droy", title: "Defensive rookie" },
-  { market: "Comeback Player of the Year", key: "comeback", title: "Comeback player" },
-  { market: "Most Regular Season Passing Yards", key: "passing", title: "Most passing yards" },
-  { market: "Most Regular Season Receiving Yards", key: "receiving", title: "Most receiving yards" },
-];
 const PLAYERS_PER_LIST = 10;
 
 // The chance a moneyline stands for: "-150" is 60%, "+400" is 20%.
@@ -229,22 +206,24 @@ const chance = (odds: string) => {
 const idIn = (ref: string | undefined, kind: "teams" | "athletes") => ref?.match(new RegExp(`/${kind}/(\\d+)`))?.[1] ?? "";
 
 // Player names come one request at a time, so they are kept for good.
-const players = new Map<string, { name: string; teamId: string }>();
-async function loadPlayers(season: number, ids: string[]): Promise<void> {
-  const todo = [...new Set(ids)].filter((id) => !players.has(id));
+const players = new Map<string, { name: string; teamId: string }>(); // by league and ESPN's id
+async function loadPlayers(l: League, season: number, ids: string[]): Promise<void> {
+  const todo = [...new Set(ids)].filter((id) => !players.has(`${l.key}/${id}`));
   const worker = async () => {
     for (let id = todo.shift(); id; id = todo.shift()) {
-      const p = await getJson(`${CORE}/seasons/${season}/athletes/${id}`);
-      players.set(id, { name: p.shortName ?? p.displayName ?? "?", teamId: idIn(p.team?.$ref, "teams") });
+      const p = await getJson(`${core(l)}/seasons/${season}/athletes/${id}`);
+      players.set(`${l.key}/${id}`, { name: p.shortName ?? p.displayName ?? "?", teamId: idIn(p.team?.$ref, "teams") });
     }
   };
   await Promise.all(Array.from({ length: 6 }, worker));
 }
 
-export async function seasonOdds(season: number, teams: Team[]): Promise<Omit<SeasonOdds, "updatedText">> {
+type Settled = "division" | "playoffs" | "out";
+
+export async function seasonOdds(l: League, season: number, teams: Team[]): Promise<Omit<SeasonOdds, "updatedText">> {
   const [futures, standings] = await Promise.all([
-    getJson(`${CORE}/seasons/${season}/futures?limit=200`),
-    getJson(STANDINGS_URL),
+    getJson(`${core(l)}/seasons/${season}/futures?limit=200`),
+    getJson(`https://site.api.espn.com/apis/v2/sports/${l.sport}/${l.key}/standings?level=3`),
   ]);
   const abbrOf = (id: string) => teams.find((t) => t.id === id)?.abbr ?? "";
 
@@ -257,39 +236,40 @@ export async function seasonOdds(season: number, teams: Team[]): Promise<Omit<Se
         playerId: idIn(b.athlete?.$ref, "athletes"),
         odds: moneyline(/^even$/i.test(b.value) ? 100 : b.value),
       }))
-      .filter((l: any) => l.odds && (l.teamId || l.playerId))
+      .filter((x: any) => x.odds && (x.teamId || x.playerId))
       .sort((a: any, b: any) => chance(b.odds) - chance(a.odds));
   };
   // All chances in a bet with one winner add up to 100% plus the sportsbook's cut. Well
   // under that means the favorite is missing.
-  const isPartial = (l: { odds: string }[]) => l.reduce((sum, x) => sum + chance(x.odds), 0) < 0.9;
+  const isPartial = (x: { odds: string }[]) => x.reduce((sum, y) => sum + chance(y.odds), 0) < 0.9;
 
-  const found = ODDS_LISTS.map((m) => ({ ...m, all: lines(m.market) })).filter((m) => m.all.length);
-  const shown = found.map((m) => ({ ...m, top: m.all.filter((l, i) => l.teamId || i < PLAYERS_PER_LIST) }));
-  await loadPlayers(season, shown.flatMap((m) => m.top.map((l) => l.playerId)).filter(Boolean));
-  const entry = (l: { teamId: string; playerId: string; odds: string }): OddsEntry => {
-    const p = players.get(l.playerId);
-    return p ? { abbr: abbrOf(p.teamId), player: p.name, odds: l.odds } : { abbr: abbrOf(l.teamId), odds: l.odds };
+  const found = l.odds.lists.map((m) => ({ ...m, all: lines(m.market) })).filter((m) => m.all.length);
+  const shown = found.map((m) => ({ ...m, top: m.all.filter((x, i) => x.teamId || i < PLAYERS_PER_LIST) }));
+  await loadPlayers(l, season, shown.flatMap((m) => m.top.map((x) => x.playerId)).filter(Boolean));
+  const entry = (x: { teamId: string; playerId: string; odds: string }): OddsEntry => {
+    const p = players.get(`${l.key}/${x.playerId}`);
+    return p ? { abbr: abbrOf(p.teamId), player: p.name, odds: x.odds } : { abbr: abbrOf(x.teamId), odds: x.odds };
   };
   const lists: OddsList[] = shown.map((m) => ({
     key: m.key,
     title: m.title,
     entries: m.top.map(entry),
-    partial: m.key !== "playoffs" && isPartial(m.all), // many teams make the playoffs
+    partial: !m.manyWin && isPartial(m.all),
   }));
 
-  const settled: SeasonOdds["settled"] = {};
+  // What each team has already won or lost.
+  const settled: Record<string, Settled> = {};
+  const { clinched } = l.odds;
   const divisions: DivisionOdds[] = (standings?.children ?? []).flatMap((conf: any) =>
     (conf.children ?? []).map((d: any) => {
       const rows = (d.standings?.entries ?? []).map((e: any) => {
         const stat = (name: string) => (e.stats ?? []).find((s: any) => s.name === name);
         return { abbr: abbrOf(String(e.team?.id)), seed: Number(stat("playoffSeed")?.value ?? 99), mark: stat("clincher")?.displayValue ?? "" };
       });
-      // ESPN's marks: z or * = won the division, x or y = in the playoffs, e = out of them.
       for (const r of rows) {
-        if (/[z*]/.test(r.mark)) settled[r.abbr] = "division";
-        else if (/[xy]/.test(r.mark)) settled[r.abbr] = "playoffs";
-        else if (r.mark === "e") settled[r.abbr] = "out";
+        if (clinched.division.test(r.mark)) settled[r.abbr] = "division";
+        else if (clinched.playoffs.test(r.mark)) settled[r.abbr] = "playoffs";
+        else if (clinched.out.test(r.mark)) settled[r.abbr] = "out";
       }
       const winner = rows.find((r: any) => settled[r.abbr] === "division");
       const leader = rows.reduce((a: any, b: any) => (b.seed < a.seed ? b : a), { abbr: "", seed: 99 });
@@ -301,6 +281,26 @@ export async function seasonOdds(season: number, teams: Team[]): Promise<Omit<Se
     }),
   );
 
-  const source = futures?.items?.[0]?.futures?.[0]?.provider?.name ?? "";
-  return { source, divisions, lists, settled };
+  // Each team's odds side by side.
+  const oddsIn = (entries: OddsEntry[] | undefined, abbr: string) => entries?.find((e) => e.abbr === abbr)?.odds;
+  const cell = (abbr: string, { kind, lists: keys }: League["odds"]["columns"][number]): string => {
+    const state = settled[abbr];
+    if (kind === "division" && state === "division") return "Won";
+    if (kind === "playoffs" && (state === "division" || state === "playoffs")) return "In";
+    if (kind !== "open" && state === "out") return "Out";
+    const from = kind === "division" ? divisions.map((d) => d.entries) : keys.map((k) => lists.find((x) => x.key === k)?.entries);
+    for (const entries of from) {
+      const odds = oddsIn(entries, abbr);
+      if (odds) return odds;
+    }
+    return "-";
+  };
+  const { columns } = l.odds;
+  return {
+    source: futures?.items?.[0]?.futures?.[0]?.provider?.name ?? "",
+    divisions,
+    lists,
+    columns: columns.map((c) => c.title),
+    byTeam: Object.fromEntries(teams.map((t) => [t.abbr, columns.map((c) => cell(t.abbr, c))])),
+  };
 }

@@ -1,0 +1,237 @@
+// Keeps one league's data up to date. Only the league on the screen is running; the others
+// keep their last data, so switching back shows it right away.
+import type { Game, GameState, LeagueState, Odds, StatLine } from "../shared/types";
+import * as espn from "./espn";
+import type { League } from "./league";
+
+const LIVE_POLL_MS = 30_000; // a game is in progress
+const SOON_POLL_MS = 60_000; // a game starts within 15 minutes
+const IDLE_POLL_MS = 10 * 60_000; // nothing happening
+const LEADERS_EVERY_MS = 30 * 60_000;
+const TEAMS_EVERY_MS = 24 * 60 * 60_000;
+const MATCHUP_EVERY_MS = 30 * 60_000; // team totals when the game isn't live
+const NEXT_GAMES_EVERY_MS = 30 * 60_000;
+const SEASON_ODDS_EVERY_MS = 30 * 60_000;
+const SEASON_ODDS_RETRY_MS = 5 * 60_000;
+const PICKED_PERIOD_MS = 30 * 60_000; // go back to the current week or day after this long without input
+
+const clockText = () => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+const plays = (g: Game, abbr: string) => g.home.abbr === abbr || g.away.abbr === abbr;
+
+export class Feed {
+  readonly state: LeagueState = {
+    periods: [],
+    period: null,
+    currentPeriod: "",
+    updatedText: "",
+    teams: [],
+    games: [],
+    nextGames: [],
+    byes: [],
+    leaders: [],
+  };
+
+  private running = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private loopId = 0; // only the newest poll loop keeps going
+  private picked: string | null = null; // null = follow the current week or day
+  private lastInput = 0; // when someone last used the screen with a period picked
+  private lastLeadersFetch = 0;
+  private lastTeamsFetch = 0;
+  private nextSeasonOdds = 0;
+
+  // Things ESPN's scoreboard doesn't include, kept by game id between polls.
+  private oddsById = new Map<string, { odds?: Odds; closing: boolean }>();
+  private matchupById = new Map<string, { stats: StatLine[]; state: GameState; at: number }>();
+  private laterDays = new Map<string, { games: Game[]; at: number }>(); // by period key
+
+  constructor(
+    readonly league: League,
+    private favorites: () => string[],
+    private changed: () => void, // called when `state` has something new to show
+  ) {}
+
+  start() {
+    this.running = true;
+    this.picked = null;
+    this.refreshNow();
+  }
+
+  stop() {
+    this.running = false;
+    this.loopId++; // drops the answer of a request that is still under way
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  // Poll now and carry on from there. Replaces the loop that was running, if any.
+  refreshNow() {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    void this.loop(++this.loopId);
+  }
+
+  pickPeriod(key: unknown) {
+    if (key !== this.state.currentPeriod && !this.state.periods.some((p) => p.key === key)) return;
+    this.picked = key === this.state.currentPeriod ? null : (key as string);
+    this.lastInput = Date.now();
+    this.refreshNow();
+  }
+
+  inUse() {
+    this.lastInput = Date.now();
+  }
+
+  // ---------- odds, team totals and next games ----------
+
+  // The games shown as a full panel: each favorite team's, or with no favorites the one
+  // the screen falls back to (live first, then upcoming).
+  private followed(games: Game[]): Game[] {
+    const favorites = this.favorites();
+    if (favorites.length) return games.filter((g) => favorites.some((abbr) => plays(g, abbr)));
+    const first = games.find((g) => g.state === "in") ?? games.find((g) => g.state === "pre") ?? games[0];
+    return first ? [first] : [];
+  }
+
+  // Fill in what we already have for these games.
+  private applyExtras(games: Game[]) {
+    for (const g of games) {
+      g.odds = g.odds ?? this.oddsById.get(g.id)?.odds;
+      if (g.state === "pre") this.oddsById.set(g.id, { odds: g.odds, closing: false });
+      const m = this.matchupById.get(g.id);
+      // Season totals from before the game must not pass for the game's own numbers.
+      g.stats = m && (m.state === "pre") === (g.state === "pre") ? m.stats : [];
+    }
+  }
+
+  // Fetch what's missing or old. A failure here only leaves that detail out until the next poll.
+  private async fetchExtras(games: Game[], nextGames: Game[]): Promise<void> {
+    const attempt = async (what: string, g: Game, job: () => Promise<void>) => {
+      try {
+        await job();
+      } catch (err) {
+        console.error(`[Sports Desk] ${this.league.name}: ${what} failed for ${g.away.abbr} @ ${g.home.abbr}:`, err);
+      }
+    };
+    const totals = async () => {
+      for (const g of [...this.followed(games), ...nextGames]) {
+        const m = this.matchupById.get(g.id);
+        if (m && m.state === g.state && g.state !== "in" && Date.now() - m.at < MATCHUP_EVERY_MS) continue;
+        await attempt("team totals", g, async () => {
+          this.matchupById.set(g.id, { stats: await espn.matchup(this.league, g), state: g.state, at: Date.now() });
+        });
+      }
+    };
+    const odds = async () => {
+      for (const g of games) {
+        // Once a game is over, ask one last time for the official closing line.
+        const known = this.oddsById.get(g.id);
+        if (g.state === "pre" || (known && (known.closing || g.state === "in"))) continue;
+        await attempt("odds", g, async () => {
+          this.oddsById.set(g.id, { odds: (await espn.closingOdds(this.league, g.id)) ?? known?.odds, closing: g.state === "post" });
+        });
+      }
+    };
+    await Promise.all([totals(), odds()]);
+  }
+
+  // The next game of each favorite that isn't playing today, looked up day by day.
+  private async findNextGames(today: Game[], later: string[]): Promise<Game[]> {
+    let missing = this.favorites().filter((abbr) => !today.some((g) => plays(g, abbr)));
+    const out: Game[] = [];
+    for (const key of later) {
+      if (!missing.length) break;
+      let day = this.laterDays.get(key);
+      if (!day || Date.now() - day.at > NEXT_GAMES_EVERY_MS) {
+        day = { games: (await espn.scoreboard(this.league, key)).games, at: Date.now() };
+        this.laterDays.set(key, day);
+      }
+      const found = day.games.filter((g) => missing.some((abbr) => plays(g, abbr)));
+      out.push(...found);
+      missing = missing.filter((abbr) => !found.some((g) => plays(g, abbr)));
+    }
+    return out;
+  }
+
+  // Runs beside the scores, which don't wait for it. If it fails, the last odds stay.
+  private async refreshSeasonOdds(season: number): Promise<void> {
+    const now = Date.now();
+    if (now < this.nextSeasonOdds) return;
+    this.nextSeasonOdds = now + SEASON_ODDS_RETRY_MS; // until it has worked, which also stops a second one starting
+    try {
+      this.state.seasonOdds = { ...(await espn.seasonOdds(this.league, season, this.state.teams)), updatedText: clockText() };
+      this.nextSeasonOdds = now + SEASON_ODDS_EVERY_MS;
+      this.changed();
+    } catch (err) {
+      console.error(`[Sports Desk] ${this.league.name}: season odds failed:`, err);
+    }
+  }
+
+  // ---------- polling ----------
+
+  // `id` is the poll loop this belongs to. If another loop has taken over by the time ESPN
+  // answers (a different week was picked), the answer is dropped.
+  private async refresh(id: number): Promise<number> {
+    const { state, league } = this;
+    const now = Date.now();
+    if (this.picked && now - this.lastInput >= PICKED_PERIOD_MS) this.picked = null;
+    const picked = this.picked;
+    try {
+      if (now - this.lastTeamsFetch > TEAMS_EVERY_MS || state.teams.length === 0) {
+        state.teams = await espn.teams(league);
+        this.lastTeamsFetch = now;
+      }
+      if (now - this.lastLeadersFetch > LEADERS_EVERY_MS) {
+        state.leaders = await espn.leaders(league);
+        this.lastLeadersFetch = now;
+      }
+      const sb = await espn.scoreboard(league, picked ?? undefined);
+      if (id !== this.loopId) return 0;
+      this.applyExtras(sb.games);
+      state.periods = sb.periods;
+      state.period = sb.period;
+      if (sb.current !== undefined) state.currentPeriod = sb.current;
+      state.games = sb.games;
+      // Keep the next games that are already known, so their panels don't disappear meanwhile.
+      const atNow = state.period?.key === state.currentPeriod;
+      state.nextGames = atNow ? state.nextGames.filter((g) => sb.later.length && !sb.games.some((x) => x.id === g.id)) : [];
+      state.byes = sb.byes;
+      state.updatedText = clockText();
+      state.error = undefined;
+      this.changed(); // scores right away, then again with the odds and team totals
+      void this.refreshSeasonOdds(sb.season);
+
+      let next: Game[] = [];
+      try {
+        if (atNow) next = await this.findNextGames(sb.games, sb.later);
+      } catch (err) {
+        next = state.nextGames;
+        console.error(`[Sports Desk] ${league.name}: next games failed:`, err);
+      }
+      if (id !== this.loopId) return 0;
+      await this.fetchExtras(sb.games, next);
+      if (id !== this.loopId) return 0;
+      this.applyExtras(sb.games);
+      this.applyExtras(next);
+      state.nextGames = next;
+      this.changed();
+
+      if (sb.games.some((g) => g.state === "in")) return LIVE_POLL_MS;
+      if (sb.starts.some((t) => t - now < 15 * 60_000 && t - now > -60 * 60_000)) return SOON_POLL_MS;
+      // Wake up in time to go back to the current period.
+      return picked ? Math.min(IDLE_POLL_MS, Math.max(1_000, this.lastInput + PICKED_PERIOD_MS - Date.now())) : IDLE_POLL_MS;
+    } catch (err) {
+      if (id !== this.loopId) return 0;
+      // Keep showing the last good data, with a note, and retry in a minute.
+      state.error = "Couldn't reach ESPN. Retrying.";
+      console.error(`[Sports Desk] ${league.name}: refresh failed:`, err);
+      this.changed();
+      return SOON_POLL_MS;
+    }
+  }
+
+  private async loop(id: number) {
+    const next = await this.refresh(id);
+    if (this.running && id === this.loopId) this.timer = setTimeout(() => this.loop(id), next);
+  }
+}

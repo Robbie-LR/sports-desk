@@ -56,10 +56,10 @@ async function check(adb: string): Promise<void> {
     tries.push(Date.now());
     // The second's wait lets it detach: it would end with this connection otherwise.
     const net = await run("-s", serial, "shell", `setsid sh -c '${SAFETY_NET.replace(/'/g, `'\\''`)}' >/dev/null 2>&1 </dev/null & sleep 1; kill -0 $! && echo ok`);
-    if (!net.includes("ok")) console.warn("[NFL Desk] the Car Thing's USB safety net didn't start");
+    if (!net.includes("ok")) console.warn("[Sports Desk] the Car Thing's USB safety net didn't start");
     await run("-s", serial, "reverse", `tcp:${PORT}`, `tcp:${PORT}`);
     handled.add(key);
-    console.log("[NFL Desk] Car Thing linked again");
+    console.log("[Sports Desk] Car Thing linked again");
   }
 }
 
@@ -74,7 +74,7 @@ export function startLinking(adb = join(dirname(process.execPath), "resources", 
       await check(adb);
     } catch (err) {
       // Normal while the Car Thing is starting up or being unplugged: the next check retries.
-      console.warn("[NFL Desk] couldn't link the Car Thing yet:", err instanceof Error ? err.message.split("\n")[0] : err);
+      console.warn("[Sports Desk] couldn't link the Car Thing yet:", err instanceof Error ? err.message.split("\n")[0] : err);
     } finally {
       busy = false;
     }
