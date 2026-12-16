@@ -1,4 +1,4 @@
-// The two ways leagues group their games: the NFL by week, the others by day.
+// The ways leagues group their games: football by week, the others by day.
 import type { LeagueInfo, Period } from "../shared/types";
 
 export type When = {
@@ -6,15 +6,18 @@ export type When = {
   period: Period | null; // the one these games are from
   current?: string; // key of the one being played now, if this answer tells
   later: string[]; // keys of the next ones after the current one, to find a team's next game
-  instead?: string; // nothing is played now: ask for this one
+  instead?: string; // this isn't the one to show now: ask for this one
+  long?: boolean; // it goes on for weeks, so its games are listed by date
 };
 
 export type Schedule = {
-  sameDay: boolean; // all games of a period are on one day
+  day: (start: Date) => string; // which day a game is on, in a few letters, or "" if all are on the same one
   words: Pick<LeagueInfo, "pickTitle" | "nowText" | "emptyText" | "pickerColumns">;
   query: (key?: string) => string; // for ESPN's scoreboard; no key means the current period
   read: (scoreboard: any, key?: string) => When;
 };
+
+const weekday = (d: Date) => d.toLocaleDateString("en-US", { weekday: "short" });
 
 // ---------- by week ----------
 
@@ -35,7 +38,7 @@ function listWeeks(data: any): Period[] {
 }
 
 export const byWeek: Schedule = {
-  sameDay: false,
+  day: weekday,
   words: { pickTitle: "Pick a week", nowText: "This week", emptyText: "No games this week", pickerColumns: 6 },
   query: (key) => {
     const [type, n] = key?.split("-") ?? [];
@@ -48,6 +51,45 @@ export const byWeek: Schedule = {
     // The preseason isn't in the list, so it gets a plain label.
     const period = periods.find((w) => w.key === key) ?? (n ? { key, label: `Week ${n}`, big: String(n), small: "" } : null);
     return { periods, period, current: asked ? undefined : period?.key ?? "", later: [] };
+  },
+};
+
+// ---------- by week, then all bowls together ----------
+
+// College football. ESPN has all bowls and playoff games in one "week" of a month and a half,
+// and the playoff games once more on their own.
+const BOWLS = "3-1";
+
+export const byWeekAndBowls: Schedule = {
+  day: (start) => {
+    const days = (start.getTime() - Date.now()) / 86_400_000;
+    return days > 6 || days < -6 ? `${start.getMonth() + 1}/${start.getDate()}` : weekday(start);
+  },
+  words: { ...byWeek.words, nowText: "Now" }, // the bowls are one "week" that takes six
+  // Without the limit ESPN leaves out most of the games.
+  query: (key) => `${byWeek.query(key) || "?"}&groups=80&limit=300`.replace("?&", "?"),
+  read: (data, asked) => {
+    const when = byWeek.read(data, asked);
+    const post = data?.leagues?.[0]?.calendar?.find((part: any) => part.value === "3");
+    const periods = when.periods.filter((p) => !p.key.startsWith("3-"));
+    if (Date.parse(post?.startDate) <= Date.now()) {
+      for (const e of post.entries ?? []) {
+        const bowls = `3-${e.value}` === BOWLS;
+        periods.push({ key: `3-${e.value}`, label: bowls ? "Bowl season" : e.label, big: e.label, small: e.detail ?? "" });
+      }
+    }
+    const key = asked ?? when.period?.key;
+    const type = data?.season?.type;
+    // After the regular season, stay on the bowls until the next one begins.
+    const instead = !asked && (type === 3 || type === 4) && key !== BOWLS ? BOWLS : undefined;
+    return {
+      ...when,
+      periods,
+      period: periods.find((p) => p.key === key) ?? when.period,
+      current: instead ?? when.current,
+      instead,
+      long: key?.startsWith("3-"),
+    };
   },
 };
 
@@ -66,13 +108,12 @@ const LATER_DAYS = 8;
 function dayPeriod(key: string): Period {
   const [y, m, d] = key.split("-").map(Number);
   const date = new Date(y, m - 1, d);
-  const weekday = date.toLocaleDateString("en-US", { weekday: "short" });
   const month = date.toLocaleDateString("en-US", { month: "short" });
-  return { key, label: `${weekday} ${m}/${d}`, big: String(d), small: `${weekday}, ${month}` };
+  return { key, label: `${weekday(date)} ${m}/${d}`, big: String(d), small: `${weekday(date)}, ${month}` };
 }
 
 export const byDay: Schedule = {
-  sameDay: true,
+  day: () => "",
   words: { pickTitle: "Pick a day", nowText: "Today", emptyText: "No games this day", pickerColumns: 7 },
   query: (key) => `?dates=${(key ?? today()).replace(/-/g, "")}`,
   read: (data, asked) => {

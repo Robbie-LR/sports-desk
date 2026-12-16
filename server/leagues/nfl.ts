@@ -24,6 +24,19 @@ const yards = (kind: string, teamStat: string, leader: string, total?: StatDef["
   seasonPlayer: (value) => playerText(value, true),
 });
 
+// Under the score in a game: the same in college.
+export const footballStats: StatDef[] = [
+  // Team passing is net of sacks, which is how the NFL counts it, so it can be lower than
+  // the quarterback's own total.
+  yards("Passing", "netPassingYards", "passingYards"),
+  yards("Rushing", "rushingYards", "rushingYards"),
+  // During a game, team receiving is only in the players' table.
+  yards("Receiving", "receivingYards", "receivingYards", (_, players) => {
+    const table = players.find((s) => s.name === "receiving");
+    return table?.totals?.[table.labels?.indexOf("YDS")] ?? "";
+  }),
+];
+
 export const nfl: League = {
   key: "nfl",
   sport: "football",
@@ -31,17 +44,7 @@ export const nfl: League = {
   schedule: byWeek,
   situation: (s) => s.downDistanceText ?? "",
   seasonStats: "team",
-  stats: [
-    // Team passing is net of sacks, which is how the NFL counts it, so it can be lower than
-    // the quarterback's own total.
-    yards("Passing", "netPassingYards", "passingYards"),
-    yards("Rushing", "rushingYards", "rushingYards"),
-    // During a game, team receiving is only in the players' table.
-    yards("Receiving", "receivingYards", "receivingYards", (_, players) => {
-      const table = players.find((s) => s.name === "receiving");
-      return table?.totals?.[table.labels?.indexOf("YDS")] ?? "";
-    }),
-  ],
+  stats: footballStats,
   leaders: [
     { name: "passingYards", title: "Passing yards" },
     { name: "rushingYards", title: "Rushing yards" },

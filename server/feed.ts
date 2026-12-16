@@ -1,6 +1,6 @@
 // Keeps one league's data up to date. Only the league on the screen is running; the others
 // keep their last data, so switching back shows it right away.
-import type { Game, GameState, LeagueState, Odds, StatLine } from "../shared/types";
+import type { Game, GameState, LeagueState, Odds, StatLine, Team } from "../shared/types";
 import * as espn from "./espn";
 import type { League } from "./league";
 
@@ -13,6 +13,7 @@ const MATCHUP_EVERY_MS = 30 * 60_000; // team totals when the game isn't live
 const NEXT_GAMES_EVERY_MS = 30 * 60_000;
 const SEASON_ODDS_EVERY_MS = 30 * 60_000;
 const SEASON_ODDS_RETRY_MS = 5 * 60_000;
+const REQUESTS_AT_ONCE = 6;
 const PICKED_PERIOD_MS = 30 * 60_000; // go back to the current week or day after this long without input
 
 const clockText = () => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
@@ -25,7 +26,9 @@ export class Feed {
     currentPeriod: "",
     updatedText: "",
     teams: [],
+    groups: [],
     games: [],
+    repeats: {},
     nextGames: [],
     byes: [],
     leaders: [],
@@ -38,6 +41,7 @@ export class Feed {
   private lastInput = 0; // when someone last used the screen with a period picked
   private lastLeadersFetch = 0;
   private lastTeamsFetch = 0;
+  private teams: Team[] = []; // the league's own, without opponents from elsewhere
   private nextSeasonOdds = 0;
 
   // Things ESPN's scoreboard doesn't include, kept by game id between polls.
@@ -85,12 +89,11 @@ export class Feed {
   // ---------- odds, team totals and next games ----------
 
   // The games shown as a full panel: each favorite team's, or with no favorites the one
-  // the screen falls back to (live first, then upcoming).
+  // the screen falls back to.
   private followed(games: Game[]): Game[] {
     const favorites = this.favorites();
     if (favorites.length) return games.filter((g) => favorites.some((abbr) => plays(g, abbr)));
-    const first = games.find((g) => g.state === "in") ?? games.find((g) => g.state === "pre") ?? games[0];
-    return first ? [first] : [];
+    return games.slice(0, 1);
   }
 
   // Fill in what we already have for these games.
@@ -122,17 +125,21 @@ export class Feed {
         });
       }
     };
+    // Once a game is over, ask one last time for the official closing line.
+    const todo = games.filter((g) => {
+      const known = this.oddsById.get(g.id);
+      return g.state !== "pre" && !(known && (known.closing || g.state === "in"));
+    });
     const odds = async () => {
-      for (const g of games) {
-        // Once a game is over, ask one last time for the official closing line.
-        const known = this.oddsById.get(g.id);
-        if (g.state === "pre" || (known && (known.closing || g.state === "in"))) continue;
+      for (let g = todo.shift(); g; g = todo.shift()) {
+        const { id, state } = g;
         await attempt("odds", g, async () => {
-          this.oddsById.set(g.id, { odds: (await espn.closingOdds(this.league, g.id)) ?? known?.odds, closing: g.state === "post" });
+          const line = await espn.closingOdds(this.league, id);
+          this.oddsById.set(id, { odds: line ?? this.oddsById.get(id)?.odds, closing: state === "post" });
         });
       }
     };
-    await Promise.all([totals(), odds()]);
+    await Promise.all([totals(), ...Array.from({ length: REQUESTS_AT_ONCE }, odds)]);
   }
 
   // The next game of each favorite that isn't playing today, looked up day by day.
@@ -159,7 +166,7 @@ export class Feed {
     if (now < this.nextSeasonOdds) return;
     this.nextSeasonOdds = now + SEASON_ODDS_RETRY_MS; // until it has worked, which also stops a second one starting
     try {
-      this.state.seasonOdds = { ...(await espn.seasonOdds(this.league, season, this.state.teams)), updatedText: clockText() };
+      this.state.seasonOdds = { ...(await espn.seasonOdds(this.league, season, this.teams)), updatedText: clockText() };
       this.nextSeasonOdds = now + SEASON_ODDS_EVERY_MS;
       this.changed();
     } catch (err) {
@@ -177,8 +184,11 @@ export class Feed {
     if (this.picked && now - this.lastInput >= PICKED_PERIOD_MS) this.picked = null;
     const picked = this.picked;
     try {
-      if (now - this.lastTeamsFetch > TEAMS_EVERY_MS || state.teams.length === 0) {
-        state.teams = await espn.teams(league);
+      if (now - this.lastTeamsFetch > TEAMS_EVERY_MS || this.teams.length === 0) {
+        const { teams, groups } = await espn.teams(league);
+        this.teams = teams;
+        state.groups = groups;
+        if (!state.teams.length) state.teams = teams;
         this.lastTeamsFetch = now;
       }
       if (now - this.lastLeadersFetch > LEADERS_EVERY_MS) {
@@ -192,6 +202,8 @@ export class Feed {
       state.period = sb.period;
       if (sb.current !== undefined) state.currentPeriod = sb.current;
       state.games = sb.games;
+      state.repeats = sb.repeats;
+      state.teams = [...this.teams, ...sb.opponents.filter((o) => !this.teams.some((t) => t.abbr === o.abbr)).map((o) => ({ ...o, extra: true }))];
       // Keep the next games that are already known, so their panels don't disappear meanwhile.
       const atNow = state.period?.key === state.currentPeriod;
       state.nextGames = atNow ? state.nextGames.filter((g) => sb.later.length && !sb.games.some((x) => x.id === g.id)) : [];

@@ -28,7 +28,7 @@ let switched = false; // true once another league was chosen on the Car Thing
 
 // ---------- sending ----------
 
-const info = (l: League): LeagueInfo => ({ key: l.key, name: l.name, logo: leagueLogo(l), ...l.schedule.words });
+const info = (l: League): LeagueInfo => ({ key: l.key, name: l.name, logo: leagueLogo(l), national: !!l.group, ...l.schedule.words });
 
 function sendState() {
   const state: DeskState = {

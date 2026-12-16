@@ -1,7 +1,7 @@
 // Reads one league's data from ESPN's public site API and trims it to the shapes in
 // shared/types.ts. The API is free and keyless but UNOFFICIAL and undocumented, so
 // everything that knows its formats lives in this file, schedule.ts and leagues/.
-import type { DivisionOdds, Game, GameState, LeaderList, Odds, OddsEntry, OddsList, SeasonOdds, SideStat, StatLine, Team } from "../shared/types";
+import type { DivisionOdds, Game, GameState, LeaderList, Odds, OddsEntry, OddsList, SeasonOdds, SideStat, StatLine, Team, TeamGroup } from "../shared/types";
 import type { League } from "./league";
 import type { When } from "./schedule";
 
@@ -18,45 +18,80 @@ async function getJson(url: string): Promise<any> {
 // memory that 32 of them get the app's page killed, so ask ESPN to resize them.
 // 200px covers the largest size shown.
 const smallLogo = (href: string) =>
-  href.replace(/^https:\/\/a\.espncdn\.com(\/i\/.+\.png)$/, "https://a.espncdn.com/combiner/i?img=$1&w=200&h=200");
+  href.replace(/^https:\/\/a\.espncdn\.com(\/.+\.png)$/, "https://a.espncdn.com/combiner/i?img=$1&w=200&h=200");
 
-export const leagueLogo = (l: League) => smallLogo(`https://a.espncdn.com/i/teamlogos/leagues/500-dark/${l.key}.png`);
+export const leagueLogo = (l: League) => smallLogo(`https://a.espncdn.com${l.logo ?? `/i/teamlogos/leagues/500-dark/${l.key}.png`}`);
 
 const renamed = (l: League, abbr: string | undefined) => (abbr && l.rename?.[abbr]) ?? abbr ?? "";
 
-export async function teams(l: League): Promise<Team[]> {
-  const data = await getJson(`${site(l)}/teams`);
-  const list: any[] = data?.sports?.[0]?.leagues?.[0]?.teams ?? [];
-  return list
-    .map(({ team: t }) => ({
-      id: String(t.id),
-      abbr: renamed(l, t.abbreviation),
-      name: t.displayName,
-      short: t.shortDisplayName ?? t.name,
-      color: t.color ?? "444444",
-      alt: t.alternateColor ?? "",
-      logo: smallLogo((t.logos?.find((x: any) => x.rel?.includes("dark")) ?? t.logos?.[0])?.href ?? ""),
-    }))
-    .sort((a, b) => a.abbr.localeCompare(b.abbr));
+const toTeam = (l: League, t: any): Team => ({
+  id: String(t.id),
+  abbr: renamed(l, t.abbreviation),
+  name: t.displayName,
+  short: t.shortDisplayName ?? t.name,
+  color: t.color ?? "444444",
+  alt: t.alternateColor ?? "",
+  // The team list has several logos, the scoreboard one or two.
+  logo: smallLogo(t.logos?.find((x: any) => x.rel?.includes("dark"))?.href ?? t.logos?.[0]?.href ?? t.logoDark ?? t.logo ?? ""),
+});
+
+const standings = (l: League) => getJson(`https://site.api.espn.com/apis/v2/sports/${l.sport}/${l.key}/standings?level=3`);
+
+export async function teams(l: League): Promise<{ teams: Team[]; groups: TeamGroup[] }> {
+  const [data, table] = await Promise.all([
+    getJson(`${site(l)}/teams${l.group ? "?limit=1000" : ""}`),
+    l.group ? standings(l) : undefined,
+  ]);
+  const all: Team[] = (data?.sports?.[0]?.leagues?.[0]?.teams ?? [])
+    .map(({ team }: any) => toTeam(l, team))
+    .sort((a: Team, b: Team) => a.abbr.localeCompare(b.abbr));
+  if (!l.group) return { teams: all, groups: [] };
+
+  // ESPN's list has every college, so keep the ones in the standings, which are by conference.
+  const idsIn = (node: any): string[] => [
+    ...(node.standings?.entries ?? []).map((e: any) => String(e.team?.id)),
+    ...(node.children ?? []).flatMap(idsIn), // a conference's divisions
+  ];
+  // Go by number: smaller colleges can have the same abbreviation as one of these.
+  const grouped = new Set(idsIn(table ?? {}));
+  const groups: TeamGroup[] = (table?.children ?? [])
+    .map((c: any) => {
+      const ids = new Set(idsIn(c)), id = String(c.id), onWhite = l.group!.darkLogos.includes(id);
+      return {
+        name: String(c.shortName ?? c.name).replace("FBS Indep.", "Independents"),
+        logo: conferenceLogo(id, onWhite),
+        onWhite,
+        // Shown with their names, so sorted by name.
+        teams: all
+          .filter((t) => ids.has(t.id))
+          .sort((a, b) => a.short.localeCompare(b.short))
+          .map((t) => t.abbr),
+      };
+    })
+    .filter((g: TeamGroup) => g.teams.length)
+    .sort((a: TeamGroup, b: TeamGroup) => a.name.localeCompare(b.name));
+  return { teams: all.filter((t) => grouped.has(t.id)), groups };
 }
+
+const conferenceLogo = (id: string, onWhite: boolean) =>
+  // The Sun Belt only has the version for light backgrounds, which shows well on black too.
+  smallLogo(`https://a.espncdn.com/i/teamlogos/ncaa_conf/${onWhite || id === "37" ? "500" : "500-dark"}/${id}.png`);
 
 // ---------- games ----------
 
 // Start of a game in this PC's time zone. The Car Thing can't do this itself: its clock is
 // set to UTC and its browser can't format times.
-function startText(date: string | undefined, timeKnown: boolean): { day: string; time: string } {
+function startText(l: League, date: string | undefined, timeKnown: boolean): Pick<Game, "day" | "time" | "when"> {
   const d = new Date(date ?? "");
-  if (isNaN(d.getTime())) return { day: "", time: "TBD" };
+  if (isNaN(d.getTime())) return { day: "", time: "TBD", when: "TBD" };
   const weekday = d.toLocaleDateString("en-US", { weekday: "short" });
-  return {
-    day: `${weekday} ${d.getMonth() + 1}/${d.getDate()}`,
-    time: timeKnown ? d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "TBD",
-  };
+  const time = timeKnown ? d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "TBD";
+  return { day: `${weekday} ${d.getMonth() + 1}/${d.getDate()}`, time, when: `${l.schedule.day(d) || weekday} ${time}` };
 }
 
 // Very short status for the narrow scores column: "F", "3rd", "Half", "Sat" or "7:30".
-function briefStatus(l: League, state: GameState, detail: string, start: { day: string; time: string }): string {
-  if (state === "pre") return l.schedule.sameDay ? start.time.split(" ")[0] : start.day.split(" ")[0];
+function briefStatus(state: GameState, detail: string, day: string, time: string): string {
+  if (state === "pre") return (day || time).split(" ")[0];
   if (state === "in") return detail.replace("Halftime", "Half").split(" ").pop() ?? "";
   if (/postponed|cancel/i.test(detail)) return "PPD";
   return /OT/.test(detail) ? detail.replace("Final", "F") : "F";
@@ -70,7 +105,49 @@ const moneyline = (v: unknown) => {
 // "BUF -2.5", with the abbreviation we use for that team.
 const lineText = (l: League, details: string) => details.replace(/^\S+/, (abbr) => renamed(l, abbr));
 
-export type Scoreboard = When & { season: number; games: Game[]; byes: string[]; starts: number[] };
+// The order to list games in: live, upcoming, final. With rankings the best teams come first.
+// In a period that goes on for weeks it's by date, and yesterday's results come before the
+// upcoming games.
+const RECENT_MS = 24 * 3_600_000;
+type Timed = { game: Game; at: number };
+function inOrder(list: Timed[], long: boolean | undefined): Timed[] {
+  const place = ({ game, at }: Timed) =>
+    game.state === "in" ? 0 : game.state === "pre" ? 2 : long && Date.now() - at < RECENT_MS ? 1 : 3;
+  const rank = ({ game }: Timed) => Math.min(game.away.rank ?? 99, game.home.rank ?? 99);
+  return [...list].sort(
+    (a, b) => place(a) - place(b) || (long ? (a.game.state === "post" ? b.at - a.at : a.at - b.at) : rank(a) - rank(b)),
+  );
+}
+
+// Which game to show for each team that has more than one in the period: one being played, the
+// last one for two days, then the next one.
+const KEEP_RESULT_MS = 48 * 3_600_000;
+function pickRepeats(list: Timed[]): Record<string, string> {
+  const byTeam = new Map<string, Timed[]>();
+  for (const x of [...list].sort((a, b) => a.at - b.at)) {
+    for (const { abbr } of [x.game.away, x.game.home]) byTeam.set(abbr, [...(byTeam.get(abbr) ?? []), x]);
+  }
+  const out: Record<string, string> = {};
+  for (const [abbr, mine] of byTeam) {
+    if (mine.length < 2) continue;
+    const done = mine.filter((x) => x.game.state === "post");
+    const last = done[done.length - 1];
+    const now = mine.find((x) => x.game.state === "in");
+    const next = mine.find((x) => x.game.state === "pre");
+    const show = now ?? (last && (!next || Date.now() - last.at < KEEP_RESULT_MS) ? last : next);
+    if (show) out[abbr] = show.game.id;
+  }
+  return out;
+}
+
+export type Scoreboard = When & {
+  season: number;
+  games: Game[];
+  repeats: Record<string, string>;
+  byes: string[];
+  starts: number[];
+  opponents: Team[]; // every team in these games, as some may not be in the league's own list
+};
 
 // The games of the current week or day, or those of the period with this key.
 export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
@@ -79,16 +156,21 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
   let when = l.schedule.read(data, key);
   if (when.instead) {
     data = await load(when.instead);
-    when = { ...l.schedule.read(data, when.instead), instead: undefined };
+    when = { ...l.schedule.read(data, when.instead), current: when.current };
   }
 
   const starts: number[] = [];
-  const games: Game[] = (data?.events ?? []).map((ev: any) => {
+  const opponents = new Map<string, Team>();
+  const list: Timed[] = (data?.events ?? []).map((ev: any): Timed => {
     const comp = ev.competitions?.[0] ?? {};
     const side = (homeAway: string) => {
       const c = (comp.competitors ?? []).find((x: any) => x.homeAway === homeAway) ?? {};
+      const abbr = renamed(l, c.team?.abbreviation) || "?";
+      if (Number(c.team?.id) > 0 && !opponents.has(abbr)) opponents.set(abbr, toTeam(l, c.team)); // "TBD" has -1 or -2
+      const rank = l.polls && c.curatedRank?.current;
       return {
-        abbr: renamed(l, c.team?.abbreviation) || "?",
+        abbr,
+        ...(rank >= 1 && rank <= 25 ? { rank } : undefined),
         score: c.score ?? "",
         record: c.records?.[0]?.summary ?? "",
       };
@@ -96,7 +178,8 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
     const state = (ev.status?.type?.state ?? "pre") as GameState;
     if (state === "pre" && ev.date) starts.push(Date.parse(ev.date));
     const detail = ev.status?.type?.shortDetail ?? "";
-    const start = startText(ev.date, comp.timeValid !== false);
+    const start = startText(l, ev.date, comp.timeValid !== false);
+    const headline = String(comp.notes?.[0]?.headline ?? "");
 
     // Only upcoming games: once a game starts, odds here would be live ones.
     const line = state === "pre" ? comp.odds?.find((o: any) => o?.details) : undefined;
@@ -106,12 +189,13 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
       awayMl: moneyline(line.moneyline?.away?.close?.odds),
       homeMl: moneyline(line.moneyline?.home?.close?.odds),
     };
-    return {
+    const game: Game = {
       id: String(ev.id),
       state,
       detail,
-      brief: briefStatus(l, state, detail, start),
+      brief: briefStatus(state, detail, l.schedule.day(new Date(ev.date)), start.time),
       ...start,
+      note: headline && (l.note?.(headline) ?? ""),
       home: side("home"),
       away: side("away"),
       situation: state === "in" && comp.situation ? l.situation?.(comp.situation) ?? "" : "",
@@ -119,9 +203,18 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
       stats: [],
       odds,
     };
+    return { game, at: Date.parse(ev.date) || 0 };
   });
   const byes = (data?.week?.teamsOnBye ?? []).map((t: any) => renamed(l, t.abbreviation)).filter(Boolean);
-  return { ...when, season: data?.season?.year ?? data?.leagues?.[0]?.season?.year, games, byes, starts };
+  return {
+    ...when,
+    season: data?.season?.year ?? data?.leagues?.[0]?.season?.year,
+    games: inOrder(list, when.long).map((x) => x.game),
+    repeats: pickRepeats(list),
+    byes,
+    starts,
+    opponents: [...opponents.values()],
+  };
 }
 
 // The last line before the start, for a game that has started or finished. ESPN lists
@@ -155,9 +248,10 @@ export async function matchup(l: League, game: Game): Promise<StatLine[]> {
 
   const side = async (abbr: string): Promise<SideStat[]> => {
     const box = of(data?.boxscore?.teams, abbr);
+    const known = Number(box?.team?.id) > 0; // a playoff opponent can still be "TBD", with a negative number
     const totals =
       before && l.seasonStats === "team"
-        ? box?.team?.id ? await seasonTotals(l, box.team.id) : new Map<string, string>()
+        ? known ? await seasonTotals(l, box.team.id) : new Map<string, string>()
         : byName(box?.statistics);
     const players: any[] = of(data?.boxscore?.players, abbr)?.statistics ?? [];
     const leaders: any[] = of(data?.leaders, abbr)?.leaders ?? [];
@@ -178,10 +272,27 @@ export async function matchup(l: League, game: Game): Promise<StatLine[]> {
     .filter((s) => s.away.total || s.home.total || s.away.player || s.home.player);
 }
 
+async function polls(l: League): Promise<LeaderList[]> {
+  if (!l.polls) return [];
+  const data = await getJson(`${site(l)}/rankings`);
+  return l.polls.map(({ type, title }) => ({
+    title,
+    poll: true,
+    rows: ((data?.rankings ?? []).find((r: any) => r.type === type)?.ranks ?? []).slice(0, 25).map((x: any) => ({
+      player: x.team?.nickname ?? x.team?.location ?? "?",
+      abbr: renamed(l, x.team?.abbreviation),
+      value: x.recordSummary ?? "",
+    })),
+  }));
+}
+
 export async function leaders(l: League): Promise<LeaderList[]> {
-  const data = await getJson(`https://site.web.api.espn.com/apis/site/v3/sports/${l.sport}/${l.key}/leaders?seasontype=2&limit=10`);
+  const [data, ranked] = await Promise.all([
+    getJson(`https://site.web.api.espn.com/apis/site/v3/sports/${l.sport}/${l.key}/leaders?seasontype=2&limit=10`),
+    polls(l),
+  ]);
   const cats: any[] = data?.leaders?.categories ?? [];
-  return l.leaders
+  const stats: LeaderList[] = l.leaders
     .map(({ name, title, format }) => ({
       title,
       rows: (cats.find((c) => c.name === name)?.leaders ?? []).map((x: any) => ({
@@ -189,13 +300,14 @@ export async function leaders(l: League): Promise<LeaderList[]> {
         abbr: renamed(l, x.team?.abbreviation),
         value: format ? format(x) : x.displayValue ?? String(x.value ?? ""),
       })),
-    }))
-    .filter((c) => c.rows.length);
+    }));
+  return [...ranked, ...stats].filter((c) => c.rows.length);
 }
 
 // ---------- season odds ----------
 
 const PLAYERS_PER_LIST = 10;
+const TEAMS_PER_LIST = 33; // three columns. Only college has more
 
 // The chance a moneyline stands for: "-150" is 60%, "+400" is 20%.
 const chance = (odds: string) => {
@@ -221,9 +333,10 @@ async function loadPlayers(l: League, season: number, ids: string[]): Promise<vo
 type Settled = "division" | "playoffs" | "out";
 
 export async function seasonOdds(l: League, season: number, teams: Team[]): Promise<Omit<SeasonOdds, "updatedText">> {
-  const [futures, standings] = await Promise.all([
+  const { clinched } = l.odds;
+  const [futures, table] = await Promise.all([
     getJson(`${core(l)}/seasons/${season}/futures?limit=200`),
-    getJson(`https://site.api.espn.com/apis/v2/sports/${l.sport}/${l.key}/standings?level=3`),
+    clinched ? standings(l) : undefined,
   ]);
   const abbrOf = (id: string) => teams.find((t) => t.id === id)?.abbr ?? "";
 
@@ -244,7 +357,7 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
   const isPartial = (x: { odds: string }[]) => x.reduce((sum, y) => sum + chance(y.odds), 0) < 0.9;
 
   const found = l.odds.lists.map((m) => ({ ...m, all: lines(m.market) })).filter((m) => m.all.length);
-  const shown = found.map((m) => ({ ...m, top: m.all.filter((x, i) => x.teamId || i < PLAYERS_PER_LIST) }));
+  const shown = found.map((m) => ({ ...m, top: m.all.filter((x, i) => i < (x.teamId ? TEAMS_PER_LIST : PLAYERS_PER_LIST)) }));
   await loadPlayers(l, season, shown.flatMap((m) => m.top.map((x) => x.playerId)).filter(Boolean));
   const entry = (x: { teamId: string; playerId: string; odds: string }): OddsEntry => {
     const p = players.get(`${l.key}/${x.playerId}`);
@@ -259,14 +372,13 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
 
   // What each team has already won or lost.
   const settled: Record<string, Settled> = {};
-  const { clinched } = l.odds;
-  const divisions: DivisionOdds[] = (standings?.children ?? []).flatMap((conf: any) =>
+  const divisions: DivisionOdds[] = (table?.children ?? []).flatMap((conf: any) =>
     (conf.children ?? []).map((d: any) => {
       const rows = (d.standings?.entries ?? []).map((e: any) => {
         const stat = (name: string) => (e.stats ?? []).find((s: any) => s.name === name);
         return { abbr: abbrOf(String(e.team?.id)), seed: Number(stat("playoffSeed")?.value ?? 99), mark: stat("clincher")?.displayValue ?? "" };
       });
-      for (const r of rows) {
+      if (clinched) for (const r of rows) {
         if (clinched.division.test(r.mark)) settled[r.abbr] = "division";
         else if (clinched.playoffs.test(r.mark)) settled[r.abbr] = "playoffs";
         else if (clinched.out.test(r.mark)) settled[r.abbr] = "out";
@@ -288,14 +400,15 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
     if (kind === "division" && state === "division") return "Won";
     if (kind === "playoffs" && (state === "division" || state === "playoffs")) return "In";
     if (kind !== "open" && state === "out") return "Out";
-    const from = kind === "division" ? divisions.map((d) => d.entries) : keys.map((k) => lists.find((x) => x.key === k)?.entries);
+    const from = kind === "division" ? divisions.map((d) => d.entries) : keys.map((k) => found.find((m) => m.key === k)?.all.filter((x) => x.teamId).map(entry));
     for (const entries of from) {
       const odds = oddsIn(entries, abbr);
       if (odds) return odds;
     }
     return "-";
   };
-  const { columns } = l.odds;
+  // Some bets only exist for part of the season.
+  const columns = l.odds.columns.filter((c) => c.kind === "division" || c.lists.some((k) => lists.some((x) => x.key === k)));
   return {
     source: futures?.items?.[0]?.futures?.[0]?.provider?.name ?? "",
     divisions,

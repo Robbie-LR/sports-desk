@@ -8,7 +8,7 @@
 //  - Content inside a <button> is sized too narrow, so tappable areas use <Tap>.
 import React, { useState } from "react";
 import { DeskThing } from "@deskthing/client";
-import type { Game, GameSide, LeagueInfo, SideStat, Team } from "../shared/types";
+import type { Game, GameSide, LeaderList, LeagueInfo, SideStat, Team, TeamGroup } from "../shared/types";
 import { blendShades, matchupPair, teamShades } from "./teamColor";
 
 // The Car Thing's dial overhangs the screen. Measured on the device: it hides the
@@ -35,6 +35,10 @@ export const Tap: React.FC<React.HTMLAttributes<HTMLDivElement> & { selected?: b
   ...rest
 }) => <div role="button" className={`${selected ? "dial-focus" : ""} ${className}`} {...rest} />;
 
+// Small logos are asked for at half the size. A busy Saturday in college has close to 200 of
+// them in one list, which at full size is more than the Car Thing's memory can take.
+const sized = (src: string, size: number) => (size <= 60 ? src.replace("w=200&h=200", "w=100&h=100") : src);
+
 // A logo, loaded through DeskThing's image proxy because the Car Thing itself has no
 // internet access. Shows `fallback` if it hasn't loaded (or fails).
 const Logo: React.FC<{ src?: string; alt: string; size: number; fallback: React.ReactNode }> = ({ src, alt, size, fallback }) => {
@@ -42,7 +46,7 @@ const Logo: React.FC<{ src?: string; alt: string; size: number; fallback: React.
   if (!src || failed) return <>{fallback}</>;
   return (
     <img
-      src={DeskThing.useProxy(src)}
+      src={DeskThing.useProxy(sized(src, size))}
       alt={alt}
       className="shrink-0"
       style={{ width: size, height: size, objectFit: "contain" }}
@@ -62,7 +66,7 @@ export const TeamLogo: React.FC<{ team?: Team; abbr: string; size: number }> = (
         className="rounded-full flex items-center justify-center font-bold text-white shrink-0"
         style={{ width: size, height: size, background: `#${team?.color ?? "444444"}`, fontSize: size * 0.32 }}
       >
-        {abbr}
+        {abbr === "TBD" ? "?" : abbr}
       </div>
     }
   />
@@ -71,6 +75,17 @@ export const TeamLogo: React.FC<{ team?: Team; abbr: string; size: number }> = (
 export const LeagueLogo: React.FC<{ league: LeagueInfo; size: number }> = ({ league, size }) => (
   <Logo src={league.logo} alt={league.name} size={size} fallback={<span className="font-bold">{league.name}</span>} />
 );
+
+// Without a fallback, as the conference's name is right below.
+export const GroupLogo: React.FC<{ group: TeamGroup; size: number }> = ({ group, size }) => {
+  const logo = (s: number) => <Logo src={group.logo} alt={group.name} size={s} fallback={<div style={{ height: s }} />} />;
+  if (!group.onWhite) return logo(size);
+  return (
+    <div className="rounded-full bg-white flex items-center justify-center" style={{ width: size, height: size }}>
+      {logo(size * 0.76)}
+    </div>
+  );
+};
 
 // ---------- text helpers ----------
 
@@ -86,6 +101,21 @@ const oddsText = (g: Game, wide?: boolean) => {
     .filter(Boolean)
     .join(" · ");
 };
+
+// "CFP quarterfinal, Fiesta Bowl" where there is room, "CFP quarterfinal" where there isn't.
+const shortNote = (g: Game) => g.note.split(", ")[0];
+
+// A team's abbreviation, with its ranking in front if it has one: "12 BOIS".
+const Abbr: React.FC<{ side: GameSide }> = ({ side }) => (
+  <>
+    {side.rank && (
+      <span className="mr-[6px] font-normal text-white/75" style={{ fontSize: "0.74em" }}>
+        {side.rank}
+      </span>
+    )}
+    {side.abbr}
+  </>
+);
 
 const hasLost = (g: Game, s: GameSide) =>
   g.state === "post" && Number(s.score) < Number((s === g.home ? g.away : g.home).score);
@@ -185,11 +215,20 @@ export const TeamPanel: React.FC<{
   const side = (s: GameSide) => (
     <div className={`flex flex-col items-center ${wide ? "w-[160px]" : "w-[92px]"}`}>
       <TeamLogo team={teams.get(s.abbr)} abbr={s.abbr} size={wide ? 92 : 80} />
-      <span className={`mt-1 font-bold ${wide ? "text-[28px] leading-[32px]" : "text-[25px] leading-[29px]"}`}>{s.abbr}</span>
+      <span className={`mt-1 font-bold whitespace-nowrap ${wide ? "text-[28px] leading-[32px]" : "text-[25px] leading-[29px]"}`}>
+        <Abbr side={s} />
+      </span>
       <span className={`text-white/75 ${wide ? "text-[20px] leading-[23px]" : "text-[18px] leading-[21px]"}`}>{s.record}</span>
     </div>
   );
   const odds = game ? oddsText(game, wide) : "";
+  const note = !!game?.note && (
+    <span
+      className={`truncate text-center text-white/75 ${wide ? "max-w-[370px] text-[22px] leading-[28px]" : "max-w-[240px] text-[18px] leading-[23px]"}`}
+    >
+      {game.note}
+    </span>
+  );
   const status = game ? (next ? "Next game" : game.state === "pre" ? "Upcoming" : game.detail) : bye ? "On bye" : "Not playing";
 
   return (
@@ -233,9 +272,13 @@ export const TeamPanel: React.FC<{
                 <span className={`text-white/75 whitespace-nowrap ${wide ? "text-[26px]" : "text-[20px]"}`}>
                   {[game.day, game.tv].filter(Boolean).join(" · ")}
                 </span>
+                {note}
               </div>
             ) : (
-              <Scores game={game} wide={wide} />
+              <div className="flex flex-col items-center">
+                <Scores game={game} wide={wide} />
+                {note}
+              </div>
             )}
             {side(game.home)}
           </div>
@@ -263,11 +306,12 @@ export const TeamPanel: React.FC<{
 export const ScoreLine: React.FC<{ game: Game }> = ({ game }) => {
   // Before the game the spread stands where the favorite's score will be.
   const [favorite, spread] = (game.state === "pre" && game.odds?.line.split(" ")) || [];
+  const before = game.state === "pre";
   const side = (s: GameSide) => (
     <div className={`flex items-baseline w-[94px] mr-[10px] ${hasLost(game, s) ? "text-mute font-normal" : "font-bold"}`}>
-      <span>{s.abbr}</span>
-      {game.state === "pre" ? (
-        <span className="!ml-auto text-[18px] font-normal text-mute">{s.abbr === favorite ? spread : ""}</span>
+      <span className={s.abbr.length < 4 ? "" : before ? "text-[17px]" : "text-[19px]"}>{s.abbr}</span>
+      {before ? (
+        <span className={`!ml-auto font-normal text-mute ${s.abbr.length < 4 ? "text-[18px]" : "text-[17px]"}`}>{s.abbr === favorite ? spread : ""}</span>
       ) : (
         <span className="!ml-auto">{s.score}</span>
       )}
@@ -282,13 +326,36 @@ export const ScoreLine: React.FC<{ game: Game }> = ({ game }) => {
   );
 };
 
+// The top 25, all on one screen.
+export const Poll: React.FC<{ list: LeaderList; teams: Map<string, Team>; favs: Set<string> }> = ({ list, teams, favs }) => (
+  <div
+    className="flex-1 grid"
+    style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gridTemplateRows: `repeat(${Math.ceil(list.rows.length / 2)}, 1fr)`, gridAutoFlow: "column" }}
+  >
+    {list.rows.map((r, i) => (
+      <div
+        key={r.abbr}
+        className="pl-5 pr-4 flex items-center text-[21px]"
+        style={favs.has(r.abbr) ? { background: shadesOf(teams.get(r.abbr)).deep } : undefined}
+      >
+        <span className="w-[34px] shrink-0 text-mute">{i + 1}</span>
+        <TeamLogo team={teams.get(r.abbr)} abbr={r.abbr} size={27} />
+        <span className="ml-3 font-bold truncate">{teams.get(r.abbr)?.short ?? r.player}</span>
+        <span className="!ml-auto pl-2 text-white/75">{r.value}</span>
+      </div>
+    ))}
+  </div>
+);
+
 // One game as a full-width row on the Scores screen.
 export const GameRow: React.FC<{ game: Game; teams: Map<string, Team>; tint?: string }> = ({ game, teams, tint }) => {
   const side = (s: GameSide) => (
     <div className="flex items-center w-[262px]">
       <TeamLogo team={teams.get(s.abbr)} abbr={s.abbr} size={52} />
       <div className="ml-4">
-        <div className="text-[28px] leading-[32px] font-bold">{s.abbr}</div>
+        <div className="text-[28px] leading-[32px] font-bold whitespace-nowrap">
+          <Abbr side={s} />
+        </div>
         <div className="text-[18px] leading-[22px] text-mute">{s.record}</div>
       </div>
       {game.state !== "pre" && (
@@ -305,10 +372,19 @@ export const GameRow: React.FC<{ game: Game; teams: Map<string, Team>; tint?: st
       {side(game.home)}
       <div className="!ml-auto text-right text-[18px] leading-[23px] text-mute whitespace-nowrap">
         <div className={`text-[21px] leading-[26px] font-bold ${game.state === "in" ? "text-live" : "text-white"}`}>
-          {game.state === "pre" ? `${game.day.split(" ")[0]} ${game.time}` : game.detail}
+          {game.state === "pre" ? game.when : game.detail}
         </div>
-        {game.odds && <div>{game.odds.line}</div>}
-        {game.odds?.total && <div>O/U {game.odds.total}</div>}
+        {game.note ? (
+          <>
+            <div>{oddsText(game)}</div>
+            <div className="max-w-[210px] truncate">{shortNote(game)}</div>
+          </>
+        ) : (
+          <>
+            {game.odds && <div>{game.odds.line}</div>}
+            {game.odds?.total && <div>O/U {game.odds.total}</div>}
+          </>
+        )}
       </div>
     </div>
   );

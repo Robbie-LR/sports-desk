@@ -1,6 +1,7 @@
 // All leagues, in the order they are listed on the Car Thing.
 import type { League } from "../league";
+import { college } from "./college";
 import { nba } from "./nba";
 import { nfl } from "./nfl";
 
-export const LEAGUES: League[] = [nfl, nba];
+export const LEAGUES: League[] = [nfl, college, nba];

@@ -3,8 +3,8 @@
 Scores, odds and league leaders for your favorite teams on a Spotify Car Thing, through DeskThing.
 
 - `shared/types.ts`: the data sent from the PC to the Car Thing. Same for every league.
-- `server/`: the PC side. `feed.ts` keeps one league up to date, `espn.ts` reads ESPN, `schedule.ts` has the two ways leagues group their games (by week, by day), `index.ts` handles picked teams, settings and the open league.
-- `server/leagues/`: one file per league, with everything that is only true for that league.
+- `server/`: the PC side. `feed.ts` keeps one league up to date, `espn.ts` reads ESPN, `schedule.ts` has the ways leagues group their games (by week, with or without bowls, and by day), `index.ts` handles picked teams, settings and the open league.
+- `server/leagues/`: one file per league, with everything that is only true for that league. College football is picked by conference (`group`) and has rankings (`polls`) and names for special games (`note`).
 - `src/`: the screens. They never ask which league they are showing.
 
 ## Adding a league

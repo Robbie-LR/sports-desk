@@ -13,6 +13,7 @@ export type LeagueInfo = {
   nowText: string; // marks the current one there, e.g. "This week"
   emptyText: string; // e.g. "No games this week"
   pickerColumns: number;
+  national: boolean; // the leaders are the country's rather than a league's
 };
 
 export type Team = {
@@ -23,10 +24,20 @@ export type Team = {
   color: string; // hex without '#'
   alt: string; // second team color, hex without '#'
   logo: string; // remote URL of the version made for dark backgrounds; the client loads it through DeskThing.useProxy()
+  extra?: boolean; // only an opponent, such as a college from a lower division, so it can't be picked
+};
+
+// The team picker's pages, in leagues with too many teams for one screen: the conferences.
+export type TeamGroup = {
+  name: string;
+  logo: string;
+  onWhite: boolean; // the logo is too dark for the black background
+  teams: string[]; // team abbreviations
 };
 
 export type GameSide = {
   abbr: string;
+  rank?: number; // only for the top 25 in college
   score: string;
   record: string; // e.g. "8-4"
 };
@@ -63,6 +74,8 @@ export type Game = {
   brief: string; // the same for a narrow column, e.g. "1st", "F", "Sat"
   day: string; // start in the PC's time zone, e.g. "Sat 12/19"
   time: string; // e.g. "7:20 PM", or "TBD"
+  when: string; // both, for a row: "Sat 7:20 PM", or "12/26 7:20 PM" if it is more than a week away
+  note: string; // what is special about the game, e.g. "Gasparilla Bowl"
   home: GameSide;
   away: GameSide;
   situation: string; // live games only, e.g. "3rd & 7 at PIT 30"
@@ -74,6 +87,7 @@ export type Game = {
 export type LeaderRow = { player: string; abbr: string; value: string };
 export type LeaderList = {
   title: string; // e.g. "Passing yards"
+  poll?: boolean; // a ranking of teams: 25 of them, with their records as the value
   rows: LeaderRow[]; // in rank order, the league leader first
 };
 
@@ -122,7 +136,9 @@ export type LeagueState = {
   updatedText: string; // time of the last successful update, e.g. "9:13 PM". Made on the PC
   // because the Car Thing's clock is set to UTC and its browser can't format times.
   teams: Team[];
-  games: Game[];
+  groups: TeamGroup[]; // empty if all teams fit on one screen
+  games: Game[]; // in the order to list them
+  repeats: Record<string, string>; // for teams that play more than once in the period: the id of the game to show
   nextGames: Game[]; // for favorites not playing in the current period (only in leagues that play by day)
   byes: string[]; // abbreviations of the teams on bye
   leaders: LeaderList[];

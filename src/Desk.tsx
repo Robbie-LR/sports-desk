@@ -8,7 +8,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DeskThing } from "@deskthing/client";
 import { type DeskState, type Game, MSG, type Team } from "../shared/types";
-import { GameRow, Header, LeagueLogo, ScoreLine, Shell, type Slide, Tap, TeamLogo, TeamPanel, gameShades } from "./ui";
+import { GameRow, GroupLogo, Header, LeagueLogo, Poll, ScoreLine, Shell, type Slide, Tap, TeamLogo, TeamPanel, gameShades } from "./ui";
 import { OddsOverviewRow, OddsPageView, oddsPages, oddsRows } from "./odds";
 import { teamShades } from "./teamColor";
 import { type HwAction, useHardware } from "./useHardware";
@@ -33,12 +33,13 @@ type Stat = { title: string; rank: number; player: string; abbr: string; value: 
 const pickerShown = new Set<string>(); // leagues whose team picker has opened by itself
 
 const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => void }> = ({ desk, onFavorites }) => {
-  const { league, leagues, teams, leaders, periods, period } = desk;
+  const { league, leagues, teams, groups, leaders, periods, period } = desk;
   const [screen, setScreen] = useState<Screen>("home");
   const [homeIdx, setHomeIdx] = useState(0);
   const [slideIdx, setSlideIdx] = useState(0); // which favorite team is showing
   const [listIdx, setListIdx] = useState(0);
   const [pickIdx, setPickIdx] = useState(0);
+  const [group, setGroup] = useState<number | null>(null); // the conference open in the team picker, if it has those
   const [draft, setDraft] = useState<string[]>([]);
   const [rotate, setRotate] = useState(0); // drives the league leader on home
   const [randomSeed, setRandomSeed] = useState(() => Math.random());
@@ -73,11 +74,10 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
   const favorites = useMemo(() => desk.favorites.filter((abbr) => teamMap.has(abbr)), [desk.favorites, teamMap]);
   const favs = useMemo(() => new Set(favorites), [favorites]);
 
-  // Favorites first, then live, upcoming, final.
+  // Favorites first, and otherwise in the order they came.
   const games = useMemo(() => {
-    const order = { in: 0, pre: 1, post: 2 } as const;
     const isFav = (g: Game) => favs.has(g.home.abbr) || favs.has(g.away.abbr);
-    return [...desk.games].sort((a, b) => Number(isFav(b)) - Number(isFav(a)) || order[a.state] - order[b.state]);
+    return [...desk.games.filter(isFav), ...desk.games.filter((g) => !isFav(g))];
   }, [desk.games, favs]);
 
   const oRows = useMemo(() => oddsRows(desk.seasonOdds, favorites), [desk.seasonOdds, favorites]);
@@ -91,7 +91,8 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
     const out: Slide[] = [];
     const off: string[] = [];
     for (const abbr of favorites) {
-      const now = games.find((g) => plays(g, abbr));
+      const repeat = desk.repeats[abbr]; // it plays more than once
+      const now = games.find((g) => (repeat ? g.id === repeat : plays(g, abbr)));
       const game = now ?? desk.nextGames.find((g) => plays(g, abbr));
       if (!game) off.push(abbr);
       else if (!out.some((s) => s.game === game)) out.push({ game, next: !now });
@@ -102,7 +103,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
       out.push({ off: all.map((abbr) => teamMap.get(abbr)).filter((t): t is Team => !!t), bye: desk.byes.length > 0 });
     }
     return out;
-  }, [favorites, desk.byes, desk.nextGames, teamMap, games]);
+  }, [favorites, desk.byes, desk.nextGames, desk.repeats, teamMap, games]);
   const slideNow = wrap(slideIdx, slides.length);
 
   // Home moves to the next team every 30 seconds. Opening another screen pauses it.
@@ -116,7 +117,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
 
   // Random stat: half the time, prefer a favorite team's player if one is in a top 10.
   const randomStat: Stat | undefined = useMemo(() => {
-    const all = leaders.flatMap((l) => l.rows.map((r, i) => ({ title: l.title, rank: i + 1, ...r })));
+    const all = leaders.filter((l) => !l.poll).flatMap((l) => l.rows.map((r, i) => ({ title: l.title, rank: i + 1, ...r })));
     if (!all.length) return undefined;
     const favPool = all.filter((s) => favs.has(s.abbr));
     const pool = favPool.length && randomSeed < 0.5 ? favPool : all;
@@ -129,6 +130,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
       if (s === "picker") {
         if (!desk.favoritesReady) return; // saved picks not loaded yet
         setDraft(desk.favorites);
+        setGroup(null);
         setPickIdx(0);
       }
       if (s === "periods" && (!periods.length || screen === "periods")) return;
@@ -153,6 +155,24 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
 
   const toggleDraft = (abbr: string) =>
     setDraft((d) => (d.includes(abbr) ? d.filter((x) => x !== abbr) : [...d, abbr]));
+
+  // What the team picker shows: all teams, or the conferences and then the teams of one.
+  const choices = useMemo(
+    () => (group === null ? teams.filter((t) => !t.extra) : groups[group].teams.map((abbr) => teamMap.get(abbr)).filter((t): t is Team => !!t)),
+    [group, groups, teams, teamMap],
+  );
+  const byGroup = groups.length > 0 && group === null;
+  const pickCount = byGroup ? groups.length : choices.length;
+  const openGroup = (i: number) => {
+    setGroup(i);
+    setPickIdx(0);
+  };
+  // Up one level in the picker. The last step up saves.
+  const leavePicker = () => {
+    if (group === null) return saveFavorites();
+    setPickIdx(group);
+    setGroup(null);
+  };
 
   // The first time a league is opened it has no favorites yet, so open the picker.
   useEffect(() => {
@@ -191,7 +211,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
       return;
     }
     if (a.kind === "back") {
-      if (screen === "picker") saveFavorites();
+      if (screen === "picker") leavePicker();
       else if (screen === "category") setScreen("leaders"); // listIdx still points at it
       else if (screen === "periods") open(periodsFrom.current);
       else if (screen === "oddslist") {
@@ -227,9 +247,10 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
         if (a.kind === "move") setListIdx((i) => wrap(i + a.dir, oPages.length));
         break;
       case "picker":
-        if (a.kind === "move") setPickIdx((i) => wrap(i + a.step, teams.length + 1));
-        else if (pickIdx === teams.length) saveFavorites();
-        else if (teams[pickIdx]) toggleDraft(teams[pickIdx].abbr);
+        if (a.kind === "move") setPickIdx((i) => wrap(i + a.step, pickCount + 1));
+        else if (pickIdx === pickCount) leavePicker();
+        else if (byGroup) openGroup(pickIdx);
+        else if (choices[pickIdx]) toggleDraft(choices[pickIdx].abbr);
         break;
       case "periods":
         if (a.kind === "move") setListIdx((i) => wrap(i + a.step, periods.length));
@@ -256,18 +277,48 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
   const status = desk.error ? <span className="text-amber-400">Retrying</span> : <span>{desk.updatedText}</span>;
 
   if (screen === "picker") {
+    const header = (
+      <Header
+        title={group === null ? "Pick your teams" : `${groups[group].name} teams`}
+        right={
+          <Tap selected={pickIdx === pickCount} onClick={leavePicker} className="h-[48px] px-4 flex items-center rounded-lg font-bold text-white">
+            {group === null ? `Done (${draft.length})` : "All conferences"}
+          </Tap>
+        }
+      />
+    );
+    if (byGroup) {
+      return (
+        <Shell>
+          {header}
+          <div className="flex-1 grid grid-cols-4" style={{ gridAutoRows: "1fr" }}>
+            {groups.map((g, i) => {
+              const picked = g.teams.filter((abbr) => draft.includes(abbr)).length;
+              return (
+                <Tap
+                  key={g.name}
+                  selected={i === pickIdx}
+                  onClick={() => openGroup(i)}
+                  className={`flex flex-col items-center justify-center ${picked ? "bg-line" : ""}`}
+                >
+                  <GroupLogo group={g} size={72} />
+                  <span className="mt-1 text-[20px] leading-[25px] font-bold">{g.name}</span>
+                  <span className="text-[18px] leading-[22px] text-mute">{picked ? `${picked} picked` : `${g.teams.length} teams`}</span>
+                </Tap>
+              );
+            })}
+          </div>
+        </Shell>
+      );
+    }
+    // A conference has up to 18 teams, so there is room for names. Few people know all 138
+    // colleges by their abbreviation.
+    const named = group !== null;
     return (
       <Shell>
-        <Header
-          title="Pick your teams"
-          right={
-            <Tap selected={pickIdx === teams.length} onClick={saveFavorites} className="h-[48px] px-4 flex items-center rounded-lg font-bold text-white">
-              Done ({draft.length})
-            </Tap>
-          }
-        />
-        <div className="flex-1 grid grid-cols-8 grid-rows-4">
-          {teams.map((t, i) => {
+        {header}
+        <div className={`flex-1 grid ${named ? "grid-cols-6 grid-rows-3" : "grid-cols-8 grid-rows-4"}`}>
+          {choices.map((t, i) => {
             const on = draft.includes(t.abbr);
             return (
               <Tap
@@ -277,11 +328,15 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
                   setPickIdx(i);
                   toggleDraft(t.abbr);
                 }}
-                className="flex flex-col items-center justify-center"
+                className="min-w-0 flex flex-col items-center justify-center"
                 style={on ? { background: teamShades(t.color, t.alt).bright } : undefined}
               >
-                <TeamLogo team={t} abbr={t.abbr} size={54} />
-                <span className={`mt-1 text-[19px] leading-[23px] ${on ? "font-bold text-white" : "text-mute"}`}>{t.abbr}</span>
+                <TeamLogo team={t} abbr={t.abbr} size={named ? 76 : 54} />
+                <span
+                  className={`max-w-full truncate mt-1 leading-[23px] ${named && t.short.length > 12 ? "text-[17px]" : "text-[19px]"} ${on ? "font-bold text-white" : "text-mute"}`}
+                >
+                  {named ? t.short : t.abbr}
+                </span>
               </Tap>
             );
           })}
@@ -328,7 +383,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
               className={`flex flex-col items-center justify-center ${l.key === league.key ? "bg-line" : ""}`}
             >
               <LeagueLogo league={l} size={150} />
-              <span className="mt-5 text-[34px] leading-[40px] font-bold">{l.name}</span>
+              <span className="mt-5 text-[30px] leading-[36px] font-bold text-center">{l.name}</span>
             </Tap>
           ))}
         </div>
@@ -359,7 +414,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
               <div>
                 <div className="text-[42px] leading-[50px] font-bold">{randomStat.player}</div>
                 <div className="text-[26px] leading-[34px] text-white/75">
-                  {randomStat.title}, #{randomStat.rank} in the league
+                  {randomStat.title}, #{randomStat.rank} in the {league.national ? "country" : "league"}
                 </div>
               </div>
             </>
@@ -412,7 +467,10 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
   if (screen === "leaders") {
     return (
       <Shell>
-        <Header title="League leaders" right="Press for top 10" />
+        <Header
+          title={leaders.some((l) => l.poll) ? "Rankings and leaders" : "League leaders"}
+          right={leaders[listIdx]?.poll ? "Press for the top 25" : "Press for top 10"}
+        />
         <div className="flex-1 overflow-y-auto">
           {leaders.map(({ title, rows: [top] }, i) => (
             <div key={title} ref={i === listIdx ? selectedRef : undefined}>
@@ -435,7 +493,8 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
       <Shell>
         <Header title={list?.title ?? ""} right={`${listIdx + 1} of ${leaders.length}`} />
         <div key={list?.title} className="fade-in flex-1 flex flex-col">
-          {list?.rows.map((r, i) => {
+          {list?.poll && <Poll list={list} teams={teamMap} favs={favs} />}
+          {!list?.poll && list?.rows.map((r, i) => {
             const team = teamMap.get(r.abbr);
             return (
               <div
@@ -535,7 +594,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
             ))}
             {!games.length && <div className="pt-4 text-[18px] text-mute">{league.emptyText}</div>}
           </Tap>
-          {statTile(2, "League leader", leaders.length ? topStat(rotate % leaders.length) : undefined, (s) => s.title)}
+          {statTile(2, league.national ? "National leader" : "League leader", leaders.length ? topStat(rotate % leaders.length) : undefined, (s) => s.title)}
           {statTile(3, "Random stat", randomStat, (s) => `#${s.rank} ${s.title}`)}
         </div>
       </div>
