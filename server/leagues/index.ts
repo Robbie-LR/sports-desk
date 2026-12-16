@@ -3,5 +3,6 @@ import type { League } from "../league";
 import { college } from "./college";
 import { nba } from "./nba";
 import { nfl } from "./nfl";
+import { nhl } from "./nhl";
 
-export const LEAGUES: League[] = [nfl, college, nba];
+export const LEAGUES: League[] = [nfl, college, nba, nhl];

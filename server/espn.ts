@@ -2,7 +2,7 @@
 // shared/types.ts. The API is free and keyless but UNOFFICIAL and undocumented, so
 // everything that knows its formats lives in this file, schedule.ts and leagues/.
 import type { DivisionOdds, Game, GameState, LeaderList, Odds, OddsEntry, OddsList, SeasonOdds, SideStat, StatLine, Team, TeamGroup } from "../shared/types";
-import type { League } from "./league";
+import type { League, TopPlayer } from "./league";
 import type { When } from "./schedule";
 
 const site = (l: League) => `https://site.api.espn.com/apis/site/v2/sports/${l.sport}/${l.key}`;
@@ -92,9 +92,9 @@ function startText(l: League, date: string | undefined, timeKnown: boolean): Pic
 // Very short status for the narrow scores column: "F", "3rd", "Half", "Sat" or "7:30".
 function briefStatus(state: GameState, detail: string, day: string, time: string): string {
   if (state === "pre") return (day || time).split(" ")[0];
-  if (state === "in") return detail.replace("Halftime", "Half").split(" ").pop() ?? "";
+  if (state === "in") return detail.replace("Halftime", "Half").replace("Shootout", "SO").split(" ").pop() ?? "";
   if (/postponed|cancel/i.test(detail)) return "PPD";
-  return /OT/.test(detail) ? detail.replace("Final", "F") : "F";
+  return /OT|SO/.test(detail) ? detail.replace("Final", "F") : "F";
 }
 
 const moneyline = (v: unknown) => {
@@ -199,7 +199,7 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
       home: side("home"),
       away: side("away"),
       situation: state === "in" && comp.situation ? l.situation?.(comp.situation) ?? "" : "",
-      tv: comp.broadcast ?? "",
+      tv: l.tv?.(comp.broadcast ?? "") ?? comp.broadcast ?? "",
       stats: [],
       odds,
     };
@@ -246,7 +246,8 @@ export async function matchup(l: League, game: Game): Promise<StatLine[]> {
   const of = (list: any[] | undefined, abbr: string) => (list ?? []).find((x) => renamed(l, x.team?.abbreviation) === abbr);
   const before = game.state === "pre";
 
-  const side = async (abbr: string): Promise<SideStat[]> => {
+  const side = async (homeAway: "home" | "away"): Promise<SideStat[]> => {
+    const { abbr } = game[homeAway];
     const box = of(data?.boxscore?.teams, abbr);
     const known = Number(box?.team?.id) > 0; // a playoff opponent can still be "TBD", with a negative number
     const totals =
@@ -255,18 +256,25 @@ export async function matchup(l: League, game: Game): Promise<StatLine[]> {
         : byName(box?.statistics);
     const players: any[] = of(data?.boxscore?.players, abbr)?.statistics ?? [];
     const leaders: any[] = of(data?.leaders, abbr)?.leaders ?? [];
-    return l.stats.map((s) => {
+    const goalies: any[] = data?.goalies?.[`${homeAway}Team`]?.athletes ?? [];
+    const none: TopPlayer = { player: "", text: "", long: "" };
+
+    const topPlayer = (s: League["stats"][number]): TopPlayer => {
+      const find = before ? s.season.top?.(goalies) : s.top?.(players);
+      if (find) return find;
       const top = leaders.find((x) => x.name === (before ? s.season.leader : s.leader))?.leaders?.[0];
       const value = String(top?.displayValue ?? "");
+      const numbers = new Map<string, string>((top?.statistics ?? []).map((x: any) => [x.abbreviation, String(x.displayValue ?? "")]));
       return {
-        total: before ? totals.get(s.season.total) ?? "" : s.total(totals, players),
+        ...none,
         player: top?.athlete?.shortName ?? top?.athlete?.displayName ?? "",
-        ...(before ? s.seasonPlayer(value) : s.player(value, String(top?.summary ?? ""))),
+        ...(before ? s.seasonPlayer?.(value, numbers) : s.player?.(value, String(top?.summary ?? ""))),
       };
-    });
+    };
+    return l.stats.map((s) => ({ total: before ? totals.get(s.season.total) ?? "" : s.total(totals, players), ...topPlayer(s) }));
   };
 
-  const [away, home] = await Promise.all([side(game.away.abbr), side(game.home.abbr)]);
+  const [away, home] = await Promise.all([side("away"), side("home")]);
   return l.stats
     .map((s, i) => ({ label: before ? s.season.label : s.label, away: away[i], home: home[i] }))
     .filter((s) => s.away.total || s.home.total || s.away.player || s.home.player);
@@ -330,28 +338,40 @@ async function loadPlayers(l: League, season: number, ids: string[]): Promise<vo
   await Promise.all(Array.from({ length: 6 }, worker));
 }
 
+// The season-long bets by name, each with its lines, most likely first.
+type Line = { teamId: string; playerId: string; odds: string };
+type Bet = { name: string; source: string; lines: Line[] };
+async function bets(l: League, season: number): Promise<Bet[]> {
+  const raw: any[] = l.odds.pages
+    ? (await Promise.all(l.odds.pages.map((p) => getJson(`https://site.web.api.espn.com/apis/v3/sports/${l.sport}/${l.key}/futures?group=${p}`)))).flatMap((x) => x?.groups ?? [])
+    : (await getJson(`${core(l)}/seasons/${season}/futures?limit=200`))?.items ?? [];
+  return raw.map((bet) => {
+    const book = bet.futures?.[0];
+    return {
+      name: bet.displayName,
+      source: book?.provider?.name ?? "",
+      lines: (book?.books ?? [])
+        .map((b: any): Line => {
+          const odds = b.value ?? b.displayValue;
+          return {
+            teamId: String(b.team?.id ?? idIn(b.team?.$ref, "teams")),
+            playerId: String(b.athlete?.id ?? idIn(b.athlete?.$ref, "athletes")),
+            odds: moneyline(/^even$/i.test(odds) ? 100 : odds),
+          };
+        })
+        .filter((x: Line) => x.odds && (x.teamId || x.playerId))
+        .sort((a: Line, b: Line) => chance(b.odds) - chance(a.odds)),
+    };
+  });
+}
+
 type Settled = "division" | "playoffs" | "out";
 
 export async function seasonOdds(l: League, season: number, teams: Team[]): Promise<Omit<SeasonOdds, "updatedText">> {
   const { clinched } = l.odds;
-  const [futures, table] = await Promise.all([
-    getJson(`${core(l)}/seasons/${season}/futures?limit=200`),
-    clinched ? standings(l) : undefined,
-  ]);
+  const [all, table] = await Promise.all([bets(l, season), clinched ? standings(l) : undefined]);
   const abbrOf = (id: string) => teams.find((t) => t.id === id)?.abbr ?? "";
-
-  // One bet's lines, most likely first.
-  const lines = (market: string): { teamId: string; playerId: string; odds: string }[] => {
-    const item = (futures?.items ?? []).find((i: any) => i.displayName === market);
-    return (item?.futures?.[0]?.books ?? [])
-      .map((b: any) => ({
-        teamId: idIn(b.team?.$ref, "teams"),
-        playerId: idIn(b.athlete?.$ref, "athletes"),
-        odds: moneyline(/^even$/i.test(b.value) ? 100 : b.value),
-      }))
-      .filter((x: any) => x.odds && (x.teamId || x.playerId))
-      .sort((a: any, b: any) => chance(b.odds) - chance(a.odds));
-  };
+  const lines = (market: string) => all.find((b) => b.name === market)?.lines ?? [];
   // All chances in a bet with one winner add up to 100% plus the sportsbook's cut. Well
   // under that means the favorite is missing.
   const isPartial = (x: { odds: string }[]) => x.reduce((sum, y) => sum + chance(y.odds), 0) < 0.9;
@@ -359,7 +379,7 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
   const found = l.odds.lists.map((m) => ({ ...m, all: lines(m.market) })).filter((m) => m.all.length);
   const shown = found.map((m) => ({ ...m, top: m.all.filter((x, i) => i < (x.teamId ? TEAMS_PER_LIST : PLAYERS_PER_LIST)) }));
   await loadPlayers(l, season, shown.flatMap((m) => m.top.map((x) => x.playerId)).filter(Boolean));
-  const entry = (x: { teamId: string; playerId: string; odds: string }): OddsEntry => {
+  const entry = (x: Line): OddsEntry => {
     const p = players.get(`${l.key}/${x.playerId}`);
     return p ? { abbr: abbrOf(p.teamId), player: p.name, odds: x.odds } : { abbr: abbrOf(x.teamId), odds: x.odds };
   };
@@ -372,7 +392,7 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
 
   // What each team has already won or lost.
   const settled: Record<string, Settled> = {};
-  const divisions: DivisionOdds[] = (table?.children ?? []).flatMap((conf: any) =>
+  const eachDivision: DivisionOdds[] = (table?.children ?? []).flatMap((conf: any) =>
     (conf.children ?? []).map((d: any) => {
       const rows = (d.standings?.entries ?? []).map((e: any) => {
         const stat = (name: string) => (e.stats ?? []).find((s: any) => s.name === name);
@@ -385,13 +405,16 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
       }
       const winner = rows.find((r: any) => settled[r.abbr] === "division");
       const leader = rows.reduce((a: any, b: any) => (b.seed < a.seed ? b : a), { abbr: "", seed: 99 });
-      const odds = lines(`${d.name} Division Winner`);
+      const name = String(d.name).replace(/ Division$/, "");
+      const odds = lines(`${name} Division Winner`);
       let note = "";
       if (winner) note = `${winner.abbr} clinched`;
       else if (isPartial(odds)) note = leader.abbr ? `${leader.abbr} leads, no odds posted` : "No odds posted";
-      return { name: d.name, entries: winner ? [] : odds.map(entry), note };
+      return { name, entries: winner ? [] : odds.map(entry), note };
     }),
   );
+  // Nothing to show if there are no odds on them at all and none is decided.
+  const divisions = eachDivision.some((d) => d.entries.length) || Object.values(settled).includes("division") ? eachDivision : [];
 
   // Each team's odds side by side.
   const oddsIn = (entries: OddsEntry[] | undefined, abbr: string) => entries?.find((e) => e.abbr === abbr)?.odds;
@@ -408,9 +431,9 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
     return "-";
   };
   // Some bets only exist for part of the season.
-  const columns = l.odds.columns.filter((c) => c.kind === "division" || c.lists.some((k) => lists.some((x) => x.key === k)));
+  const columns = l.odds.columns.filter((c) => (c.kind === "division" && divisions.length > 0) || c.lists.some((k) => lists.some((x) => x.key === k)));
   return {
-    source: futures?.items?.[0]?.futures?.[0]?.provider?.name ?? "",
+    source: all[0]?.source ?? "",
     divisions,
     lists,
     columns: columns.map((c) => c.title),

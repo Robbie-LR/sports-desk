@@ -1,4 +1,4 @@
-import type { League } from "../league";
+import { playoffRound, type League } from "../league";
 import { byDay } from "../schedule";
 
 const perGame = (value: string) => ({ text: value, long: value });
@@ -10,6 +10,7 @@ export const nba: League = {
   name: "NBA",
   schedule: byDay,
   rename: { UTAH: "UTA" }, // the only one with four letters, too wide next to a score
+  note: playoffRound,
   seasonStats: "game",
   stats: [
     {

@@ -135,14 +135,15 @@ export const LeagueTiles: React.FC<{
 
 // ---------- text helpers ----------
 
-// "CHI -16.5 · O/U 39.5", and on the full-screen panel both moneylines as well.
+// "CHI -16.5 · O/U 39.5", and on the full-screen panel both moneylines as well. In hockey the
+// line already is the favorite's.
 const oddsText = (g: Game, wide?: boolean) => {
   if (!g.odds) return "";
   const { line, total, awayMl, homeMl } = g.odds;
   return [
     line,
     total && `O/U ${total}`,
-    wide && awayMl && homeMl && `${g.away.abbr} ${awayMl}, ${g.home.abbr} ${homeMl}`,
+    wide && awayMl && homeMl && [`${g.away.abbr} ${awayMl}`, `${g.home.abbr} ${homeMl}`].filter((x) => x !== line).join(", "),
   ]
     .filter(Boolean)
     .join(" · ");

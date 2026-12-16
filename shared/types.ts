@@ -62,7 +62,7 @@ export type StatLine = {
 
 // The betting line before the game. It stays the same once the game starts.
 export type Odds = {
-  line: string; // favorite and spread, e.g. "BUF -2.5"
+  line: string; // favorite and spread, e.g. "BUF -2.5", or in hockey its moneyline, e.g. "PHI -148"
   total: string; // over/under, e.g. "55.5"
   awayMl: string; // moneylines, e.g. "+124"
   homeMl: string;

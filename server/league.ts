@@ -14,6 +14,7 @@ export type League = {
   // the conferences; `darkLogos` has the ones whose logo can't be seen on black.
   group?: { id: string; darkLogos: string[] };
   polls?: { type: string; title: string }[]; // rankings of teams, by ESPN's name for them
+  tv?: (name: string) => string; // a shorter version of ESPN's list of channels
   note?: (headline: string) => string; // a shorter version of ESPN's name for a special game
   situation?: (situation: any) => string; // extra line during a game, from ESPN's "situation"
   // Before a game, ESPN's game page has the teams' season averages in some leagues ("game").
@@ -24,17 +25,23 @@ export type League = {
   odds: OddsDef;
 };
 
+// "East 1st Round, Game 1" for ESPN's "East 1st Round - Game 1", in leagues that play a series.
+export const playoffRound = (headline: string) => headline.match(/^(.+) - (Game \d)$/)?.slice(1).join(", ") ?? "";
+
 type PlayerText = { text: string; long: string }; // short for home, longer for the full screen
+export type TopPlayer = PlayerText & { player: string };
 export type StatDef = {
   // During and after a game.
   label: string;
   // The team's number. `totals` has ESPN's team stats by name, `players` its tables of players.
   total: (totals: Map<string, string>, players: any[]) => string;
-  leader: string; // ESPN's name for the top player in it
-  player: (value: string, summary: string) => PlayerText;
-  // Before it: for the season so far.
-  season: { label: string; total: string; leader: string };
-  seasonPlayer: (value: string) => PlayerText;
+  // The top player: from ESPN's list, by its name for the category, or found in its tables.
+  leader?: string;
+  player?: (value: string, summary: string) => PlayerText;
+  top?: (players: any[]) => TopPlayer | undefined;
+  // Before it: for the season so far. Here `top` gets hockey's goalies, who have their own list.
+  season: { label: string; total: string; leader?: string; top?: (goalies: any[]) => TopPlayer | undefined };
+  seasonPlayer?: (value: string, numbers: Map<string, string>) => PlayerText; // `numbers`: by ESPN's abbreviation, e.g. "G"
 };
 
 export type LeaderDef = {
@@ -44,6 +51,8 @@ export type LeaderDef = {
 };
 
 export type OddsDef = {
+  // Where ESPN's API has only some of the bets: the parts of its futures page to read instead.
+  pages?: string[];
   // The season-long bets to show, by ESPN's name for them, besides the division winners.
   lists: { market: string; key: string; title: string; manyWin?: boolean }[]; // manyWin: more than one team can win it
   // The bets shown for each favorite team. Once ESPN marks it as settled, "division" shows
