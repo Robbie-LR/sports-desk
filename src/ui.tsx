@@ -8,8 +8,14 @@
 //  - Content inside a <button> is sized too narrow, so tappable areas use <Tap>.
 import React, { useState } from "react";
 import { DeskThing } from "@deskthing/client";
+import type { Slide } from "../shared/slides";
 import type { Game, GameSide, LeaderList, LeagueInfo, SideStat, Team, TeamGroup } from "../shared/types";
 import { blendShades, matchupPair, teamShades } from "./teamColor";
+
+export const TEAM_ROTATE_MS = 30_000; // how long each favorite team stays on home
+
+export const wrap = (i: number, n: number) => (n > 0 ? ((i % n) + n) % n : 0);
+export const clamp = (i: number, n: number) => Math.max(0, Math.min(n - 1, i));
 
 // The Car Thing's dial overhangs the screen. Measured on the device: it hides the
 // last 48px on the right, from 40px to 280px down. So content stops 48px short of
@@ -72,9 +78,15 @@ export const TeamLogo: React.FC<{ team?: Team; abbr: string; size: number }> = (
   />
 );
 
-export const LeagueLogo: React.FC<{ league: LeagueInfo; size: number }> = ({ league, size }) => (
-  <Logo src={league.logo} alt={league.name} size={size} fallback={<span className="font-bold">{league.name}</span>} />
-);
+// All my teams has no logo of its own, so it gets a star.
+export const LeagueLogo: React.FC<{ league: LeagueInfo; size: number }> = ({ league, size }) =>
+  league.logo ? (
+    <Logo src={league.logo} alt={league.name} size={size} fallback={<span className="font-bold">{league.short}</span>} />
+  ) : (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" className="shrink-0">
+      <path d="M12 1.8l3.15 6.5 7.15 1-5.2 4.95 1.27 7.1L12 17.95 5.63 21.35l1.27-7.1L1.7 9.3l7.15-1z" />
+    </svg>
+  );
 
 // Without a fallback, as the conference's name is right below.
 export const GroupLogo: React.FC<{ group: TeamGroup; size: number }> = ({ group, size }) => {
@@ -84,6 +96,40 @@ export const GroupLogo: React.FC<{ group: TeamGroup; size: number }> = ({ group,
     <div className="rounded-full bg-white flex items-center justify-center" style={{ width: size, height: size }}>
       {logo(size * 0.76)}
     </div>
+  );
+};
+
+// The leagues as tiles on one screen, to open one or to choose its teams.
+export const LeagueTiles: React.FC<{
+  title: string;
+  right?: string;
+  leagues: LeagueInfo[];
+  selected: number;
+  current?: string; // key of the one that is open
+  note?: (key: string) => string; // a line under the name
+  onPick: (key: string) => void;
+}> = ({ title, right, leagues, selected, current, note, onPick }) => {
+  const n = leagues.length;
+  const cols = n <= 3 ? n : n === 4 ? 2 : 3;
+  const big = n <= 3; // one row
+  return (
+    <Shell>
+      <Header title={title} right={right} />
+      <div className="flex-1 grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: "1fr" }}>
+        {leagues.map((l, i) => (
+          <Tap
+            key={l.key}
+            selected={i === selected}
+            onClick={() => onPick(l.key)}
+            className={`flex flex-col items-center justify-center ${l.key === current ? "bg-line" : ""}`}
+          >
+            <LeagueLogo league={l} size={big ? 150 : 112} />
+            <span className={`font-bold text-center ${big ? "mt-5 text-[30px] leading-[36px]" : "mt-3 text-[26px] leading-[32px]"}`}>{l.name}</span>
+            {note && <span className="mt-1 text-[20px] leading-[25px] text-mute">{note(l.key)}</span>}
+          </Tap>
+        ))}
+      </div>
+    </Shell>
   );
 };
 
@@ -150,10 +196,6 @@ const StatTable: React.FC<{ game: Game; wide?: boolean }> = ({ game, wide }) => 
     </div>
   );
 };
-
-// Either one team's game (`next` if it isn't in the current week or day), or the teams that
-// aren't playing.
-export type Slide = { game?: Game; next?: boolean; off?: Team[]; bye?: boolean };
 
 const shadesOf = (t?: Team) => teamShades(t?.color, t?.alt);
 
@@ -326,6 +368,22 @@ export const ScoreLine: React.FC<{ game: Game }> = ({ game }) => {
   );
 };
 
+const RowLogo: React.FC<{ league: LeagueInfo }> = ({ league }) => (
+  <span className="mr-[6px]">
+    <LeagueLogo league={league} size={26} />
+  </span>
+);
+
+const offText = (s: Slide) => (s.bye ? "On bye" : "Not playing");
+
+// The same for favorites that aren't playing, e.g. "LV, DEN  On bye".
+export const OffLine: React.FC<{ slide: Slide }> = ({ slide }) => (
+  <div className="flex items-center h-[38px] text-[22px] space-x-3">
+    <span className="font-bold truncate">{slide.off?.map((t) => t.abbr).join(", ")}</span>
+    <span className="!ml-auto text-[18px] whitespace-nowrap text-mute">{offText(slide)}</span>
+  </div>
+);
+
 // The top 25, all on one screen.
 export const Poll: React.FC<{ list: LeaderList; teams: Map<string, Team>; favs: Set<string> }> = ({ list, teams, favs }) => (
   <div
@@ -347,8 +405,8 @@ export const Poll: React.FC<{ list: LeaderList; teams: Map<string, Team>; favs: 
   </div>
 );
 
-// One game as a full-width row on the Scores screen.
-export const GameRow: React.FC<{ game: Game; teams: Map<string, Team>; tint?: string }> = ({ game, teams, tint }) => {
+// One game as a full-width row on the Scores screen. With `league`, its logo is shown too.
+export const GameRow: React.FC<{ game: Game; teams: Map<string, Team>; tint?: string; league?: LeagueInfo }> = ({ game, teams, tint, league }) => {
   const side = (s: GameSide) => (
     <div className="flex items-center w-[262px]">
       <TeamLogo team={teams.get(s.abbr)} abbr={s.abbr} size={52} />
@@ -371,7 +429,8 @@ export const GameRow: React.FC<{ game: Game; teams: Map<string, Team>; tint?: st
       {side(game.away)}
       {side(game.home)}
       <div className="!ml-auto text-right text-[18px] leading-[23px] text-mute whitespace-nowrap">
-        <div className={`text-[21px] leading-[26px] font-bold ${game.state === "in" ? "text-live" : "text-white"}`}>
+        <div className={`flex items-center justify-end text-[21px] leading-[26px] font-bold ${game.state === "in" ? "text-live" : "text-white"}`}>
+          {league && <RowLogo league={league} />}
           {game.state === "pre" ? game.when : game.detail}
         </div>
         {game.note ? (
@@ -389,3 +448,19 @@ export const GameRow: React.FC<{ game: Game; teams: Map<string, Team>; tint?: st
     </div>
   );
 };
+
+// Favorites that aren't playing, as such a row. Their names only fit up to four.
+export const OffRow: React.FC<{ slide: Slide; league?: LeagueInfo }> = ({ slide: { off = [], bye }, league }) => (
+  <div className="w-full h-[84px] pl-6 pr-3 flex items-center border-b border-line">
+    {off.slice(0, 8).map((t) => (
+      <div key={t.abbr} className={`flex items-center ${off.length <= 4 ? "w-[140px]" : "mr-4"}`}>
+        <TeamLogo team={t} abbr={t.abbr} size={52} />
+        {off.length <= 4 && <span className="ml-2 text-[24px] font-bold">{t.abbr}</span>}
+      </div>
+    ))}
+    <div className="!ml-auto flex items-center text-[21px] font-bold text-mute whitespace-nowrap">
+      {league && <RowLogo league={league} />}
+      {offText({ bye })}
+    </div>
+  </div>
+);

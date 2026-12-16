@@ -1,5 +1,6 @@
-// Keeps one league's data up to date. Only the league on the screen is running; the others
-// keep their last data, so switching back shows it right away.
+// Keeps one league's data up to date. Only the league on the screen is running, or for All my
+// teams every league with favorites. The others keep their last data, so switching back shows
+// it right away.
 import type { Game, GameState, LeagueState, Odds, StatLine, Team } from "../shared/types";
 import * as espn from "./espn";
 import type { League } from "./league";
@@ -34,7 +35,12 @@ export class Feed {
     leaders: [],
   };
 
+  // The same, but always for the current week or day: differs while another one is picked.
+  current = this.state;
+  updatedAt = 0; // last successful update, 0 before the first one
+
   private running = false;
+  private favoritesOnly = false; // only the favorites' games are on the screen
   private timer: ReturnType<typeof setTimeout> | null = null;
   private loopId = 0; // only the newest poll loop keeps going
   private picked: string | null = null; // null = follow the current week or day
@@ -55,8 +61,9 @@ export class Feed {
     private changed: () => void, // called when `state` has something new to show
   ) {}
 
-  start() {
+  start(favoritesOnly = false) {
     this.running = true;
+    this.favoritesOnly = favoritesOnly;
     this.picked = null;
     this.refreshNow();
   }
@@ -126,7 +133,7 @@ export class Feed {
       }
     };
     // Once a game is over, ask one last time for the official closing line.
-    const todo = games.filter((g) => {
+    const todo = (this.favoritesOnly ? this.followed(games) : games).filter((g) => {
       const known = this.oddsById.get(g.id);
       return g.state !== "pre" && !(known && (known.closing || g.state === "in"));
     });
@@ -197,6 +204,8 @@ export class Feed {
       }
       const sb = await espn.scoreboard(league, picked ?? undefined);
       if (id !== this.loopId) return 0;
+      if (!picked) this.current = state;
+      else if (this.current === state) this.current = { ...state };
       this.applyExtras(sb.games);
       state.periods = sb.periods;
       state.period = sb.period;
@@ -209,6 +218,7 @@ export class Feed {
       state.nextGames = atNow ? state.nextGames.filter((g) => sb.later.length && !sb.games.some((x) => x.id === g.id)) : [];
       state.byes = sb.byes;
       state.updatedText = clockText();
+      this.updatedAt = Date.now();
       state.error = undefined;
       this.changed(); // scores right away, then again with the odds and team totals
       void this.refreshSeasonOdds(sb.season);

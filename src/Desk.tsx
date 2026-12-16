@@ -5,26 +5,23 @@
 // Controls: dial turn = move, dial press = open/select, back = up one level,
 // top buttons 1-4 = My teams / Scores / Leaders / Random stat, hold 1 = team picker,
 // hold 2 = week or day picker, hold 3 = season odds, hold 4 = leagues.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DeskThing } from "@deskthing/client";
+import { slidesOf } from "../shared/slides";
 import { type DeskState, type Game, MSG, type Team } from "../shared/types";
-import { GameRow, GroupLogo, Header, LeagueLogo, Poll, ScoreLine, Shell, type Slide, Tap, TeamLogo, TeamPanel, gameShades } from "./ui";
+import { GameRow, GroupLogo, Header, LeagueLogo, LeagueTiles, Poll, ScoreLine, Shell, TEAM_ROTATE_MS, Tap, TeamLogo, TeamPanel, clamp, gameShades, wrap } from "./ui";
 import { OddsOverviewRow, OddsPageView, oddsPages, oddsRows } from "./odds";
 import { teamShades } from "./teamColor";
 import { type HwAction, useHardware } from "./useHardware";
 
-type Screen = "home" | "myteam" | "scores" | "leaders" | "category" | "random" | "picker" | "periods" | "odds" | "oddslist" | "leagues";
+export type Screen = "home" | "myteam" | "scores" | "leaders" | "category" | "random" | "picker" | "periods" | "odds" | "oddslist" | "leagues";
 // Dial order on home, and what top buttons 1-4 open.
 const TILES: Screen[] = ["myteam", "scores", "leaders", "random"];
 const HOLDS: Screen[] = ["picker", "periods", "odds", "leagues"]; // the same buttons, held
-const TEAM_ROTATE_MS = 30_000; // how long each favorite team stays on home
 const STAT_ROTATE_MS = 15_000; // league leader and random stat on home
 const HOME_GAMES = 6; // games listed beside the team panel
 const ACTIVE_EVERY_MS = 60_000; // how often to report that the screen is in use
 
-const wrap = (i: number, n: number) => (n > 0 ? ((i % n) + n) % n : 0);
-const clamp = (i: number, n: number) => Math.max(0, Math.min(n - 1, i));
-const plays = (g: Game, abbr: string) => g.home.abbr === abbr || g.away.abbr === abbr;
 const send = (request: string, payload?: unknown) => DeskThing.send({ type: MSG.SET, request, payload } as any);
 
 // A player in a top 10.
@@ -32,7 +29,12 @@ type Stat = { title: string; rank: number; player: string; abbr: string; value: 
 
 const pickerShown = new Set<string>(); // leagues whose team picker has opened by itself
 
-const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => void }> = ({ desk, onFavorites }) => {
+const Desk: React.FC<{
+  desk: DeskState;
+  onFavorites: (favorites: string[]) => void;
+  visit?: Screen; // opened from All my teams: start on this screen, and go back there instead of home
+  onVisitDone: () => void;
+}> = ({ desk, onFavorites, visit, onVisitDone }) => {
   const { league, leagues, teams, groups, leaders, periods, period } = desk;
   const [screen, setScreen] = useState<Screen>("home");
   const [homeIdx, setHomeIdx] = useState(0);
@@ -44,6 +46,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
   const [rotate, setRotate] = useState(0); // drives the league leader on home
   const [randomSeed, setRandomSeed] = useState(() => Math.random());
   const periodsFrom = useRef<Screen>("home"); // where the week or day picker was opened
+  const [visiting, setVisiting] = useState(!!visit);
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -83,27 +86,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
   const oRows = useMemo(() => oddsRows(desk.seasonOdds, favorites), [desk.seasonOdds, favorites]);
   const oPages = useMemo(() => oddsPages(oRows, favorites), [oRows, favorites]);
 
-  // One panel per favorite team's game, in the order the teams were picked. Two
-  // favorites playing each other share one panel. If any favorite is off this week, one
-  // last panel shows every team on bye. With no favorites, show a live game (or the first one).
-  const slides: Slide[] = useMemo(() => {
-    if (!favorites.length) return games.length ? [{ game: games[0] }] : [];
-    const out: Slide[] = [];
-    const off: string[] = [];
-    for (const abbr of favorites) {
-      const repeat = desk.repeats[abbr]; // it plays more than once
-      const now = games.find((g) => (repeat ? g.id === repeat : plays(g, abbr)));
-      const game = now ?? desk.nextGames.find((g) => plays(g, abbr));
-      if (!game) off.push(abbr);
-      else if (!out.some((s) => s.game === game)) out.push({ game, next: !now });
-    }
-    if (off.length) {
-      // ESPN lists no byes in the playoffs, so there it's just the favorites not playing.
-      const all = [...desk.byes, ...off.filter((abbr) => !desk.byes.includes(abbr))];
-      out.push({ off: all.map((abbr) => teamMap.get(abbr)).filter((t): t is Team => !!t), bye: desk.byes.length > 0 });
-    }
-    return out;
-  }, [favorites, desk.byes, desk.nextGames, desk.repeats, teamMap, games]);
+  const slides = useMemo(() => slidesOf(desk, favorites), [desk, favorites]);
   const slideNow = wrap(slideIdx, slides.length);
 
   // Home moves to the next team every 30 seconds. Opening another screen pauses it.
@@ -125,6 +108,8 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
   }, [leaders, favs, randomSeed]);
 
   // ---------- navigation ----------
+  const goHome = useCallback(() => (visiting ? onVisitDone() : setScreen("home")), [visiting, onVisitDone]);
+
   const open = useCallback(
     (s: Screen) => {
       if (s === "picker") {
@@ -150,8 +135,8 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
   const saveFavorites = useCallback(() => {
     send("favorites", { league: league.key, teams: draft });
     onFavorites(draft); // show it right away
-    setScreen("home");
-  }, [draft, league, onFavorites]);
+    goHome();
+  }, [draft, league, onFavorites, goHome]);
 
   const toggleDraft = (abbr: string) =>
     setDraft((d) => (d.includes(abbr) ? d.filter((x) => x !== abbr) : [...d, abbr]));
@@ -174,6 +159,13 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
     setGroup(null);
   };
 
+  // Before the first paint, so that home doesn't flash by.
+  useLayoutEffect(() => {
+    if (!visit) return;
+    if (visit === "picker") pickerShown.add(league.key);
+    open(visit);
+  }, []);
+
   // The first time a league is opened it has no favorites yet, so open the picker.
   useEffect(() => {
     if (!pickerShown.has(league.key) && desk.favoritesReady && desk.favorites.length === 0) {
@@ -187,12 +179,14 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
     send("period", key);
     setSlideIdx(0);
     setListIdx(0);
-    setScreen(periodsFrom.current);
+    // On a visit there is no home to show the picked week or day on.
+    setScreen(visiting && periodsFrom.current === "home" ? "scores" : periodsFrom.current);
   };
 
   const pickLeague = (key: string | undefined) => {
-    if (key && key !== league.key) send("league", key); // its data replaces this one, see App.tsx
-    else setScreen("home");
+    if (key && key !== league.key) return send("league", key); // its data replaces this one, see App.tsx
+    setVisiting(false);
+    setScreen("home");
   };
 
   const openCategory = (i: number) => {
@@ -213,11 +207,11 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
     if (a.kind === "back") {
       if (screen === "picker") leavePicker();
       else if (screen === "category") setScreen("leaders"); // listIdx still points at it
-      else if (screen === "periods") open(periodsFrom.current);
+      else if (screen === "periods" && periodsFrom.current !== "home") open(periodsFrom.current);
       else if (screen === "oddslist") {
         setListIdx(oPages[clamp(listIdx, oPages.length)]?.row ?? 0);
         setScreen("odds");
-      } else setScreen("home");
+      } else goHome();
       return;
     }
     switch (screen) {
@@ -371,24 +365,7 @@ const Desk: React.FC<{ desk: DeskState; onFavorites: (favorites: string[]) => vo
   }
 
   if (screen === "leagues") {
-    return (
-      <Shell>
-        <Header title="Pick a league" right={`Now showing ${league.name}`} />
-        <div className="flex-1 grid" style={{ gridTemplateColumns: `repeat(${Math.min(leagues.length, 4)}, minmax(0, 1fr))` }}>
-          {leagues.map((l, i) => (
-            <Tap
-              key={l.key}
-              selected={i === listIdx}
-              onClick={() => pickLeague(l.key)}
-              className={`flex flex-col items-center justify-center ${l.key === league.key ? "bg-line" : ""}`}
-            >
-              <LeagueLogo league={l} size={150} />
-              <span className="mt-5 text-[30px] leading-[36px] font-bold text-center">{l.name}</span>
-            </Tap>
-          ))}
-        </div>
-      </Shell>
-    );
+    return <LeagueTiles title="Pick a league" right={`Now showing ${league.name}`} leagues={leagues} selected={listIdx} current={league.key} onPick={pickLeague} />;
   }
 
   if (screen === "random") {

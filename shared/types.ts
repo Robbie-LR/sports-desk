@@ -7,7 +7,8 @@
 
 export type LeagueInfo = {
   key: string; // e.g. "nfl"
-  name: string; // e.g. "NFL"
+  name: string; // e.g. "College football"
+  short: string; // the same where there is little room, e.g. "College"
   logo: string;
   pickTitle: string; // title of the week or day picker, e.g. "Pick a week"
   nowText: string; // marks the current one there, e.g. "This week"
@@ -72,7 +73,8 @@ export type Game = {
   state: GameState;
   detail: string; // ESPN's short status text, e.g. "1:24 - 1st", "Final"
   brief: string; // the same for a narrow column, e.g. "1st", "F", "Sat"
-  day: string; // start in the PC's time zone, e.g. "Sat 12/19"
+  start: number; // in milliseconds, 0 if unknown
+  day: string; // the same in the PC's time zone, e.g. "Sat 12/19"
   time: string; // e.g. "7:20 PM", or "TBD"
   when: string; // both, for a row: "Sat 7:20 PM", or "12/26 7:20 PM" if it is more than a week away
   note: string; // what is special about the game, e.g. "Gasparilla Bowl"
@@ -152,16 +154,34 @@ export type ScrollSpeed = "slow" | "normal" | "fast" | "faster";
 export type DeskState = LeagueState & {
   session: number; // when this copy of the PC side started; the newest one wins
   league: LeagueInfo; // the league all of this is about
-  leagues: LeagueInfo[]; // all that can be opened
+  leagues: LeagueInfo[]; // all that can be opened, with All my teams as the first
   scroll: ScrollSpeed;
   favorites: string[]; // team abbreviations
   favoritesReady: boolean; // false until the saved picks have loaded, so "not loaded
   // yet" is never mistaken for "no teams picked"
 };
 
+// A favorite team's game, or the favorites of one league that aren't playing.
+export type MyGame = { league: string; game?: Game; next?: boolean; off?: Team[]; bye?: boolean };
+
+// "All my teams": the favorites of every league. Sent instead of a DeskState while it is open.
+export type AllState = {
+  session: number;
+  league: LeagueInfo; // its entry in the list of leagues
+  leagues: LeagueInfo[];
+  scroll: ScrollSpeed;
+  favoritesReady: boolean;
+  picked: Record<string, number>; // how many teams are picked, by league
+  mine: MyGame[]; // live games first, then the ones closest to now
+  teams: Record<string, Team[]>; // the teams in those games, by league: DET is a team in several
+  updatedText: string;
+  loading: boolean; // some league has nothing to show yet
+  error?: string;
+};
+
 // Message names used in DeskThing.send / DeskThing.on on both sides.
 export const MSG = {
-  STATE: "deskState", // server -> client, payload: DeskState
+  STATE: "deskState", // server -> client, payload: DeskState, or AllState for All my teams
   GET: "get", // client -> server, request: "open" (the app was just opened, so start with the
   // league from the settings) or "state" (send everything again)
   SET: "set", // client -> server, request: "league" (payload: its key), "favorites" (payload:

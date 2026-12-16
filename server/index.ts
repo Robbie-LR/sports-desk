@@ -1,9 +1,11 @@
 // PC side of Sports Desk. Runs inside the DeskThing desktop app on Windows.
-// One Feed per league fetches its data from ESPN. This file decides which league is open,
+// One Feed per league fetches its data from ESPN. This file decides what is open: one league,
+// or All my teams, for which the feeds of all leagues with picked teams run together. It also
 // keeps the picked teams and settings, and sends everything to the Car Thing screen.
 import { DeskThing } from "@deskthing/server";
 import { DESKTHING_EVENTS } from "@deskthing/types";
-import { type DeskState, type LeagueInfo, MSG } from "../shared/types";
+import { type AllState, type DeskState, type LeagueInfo, MSG } from "../shared/types";
+import { ALL, allInfo, allTeams } from "./all";
 import { startLinking, stopLinking } from "./carthing";
 import { leagueLogo } from "./espn";
 import { Feed } from "./feed";
@@ -21,34 +23,38 @@ let picks: Record<string, string[]> = {}; // team abbreviations by league
 let picksReady = false;
 
 const feeds = new Map(
-  LEAGUES.map((l): [string, Feed] => [l.key, new Feed(l, () => picks[l.key] ?? [], () => l.key === active.league.key && sendState())]),
+  LEAGUES.map((l): [string, Feed] => [l.key, new Feed(l, () => picks[l.key] ?? [], () => (open === ALL || open === l.key) && sendState())]),
 );
-let active = feeds.get(settings.firstLeague)!;
-let switched = false; // true once another league was chosen on the Car Thing
+let open = settings.firstLeague; // a league's key, or ALL
+let switched = false; // true once something else was chosen on the Car Thing
+
+// The feeds behind what is open.
+const openFeeds = () => [...feeds.values()].filter((f) => (open === ALL ? picks[f.league.key]?.length : f.league.key === open));
+const startFeeds = () => openFeeds().forEach((f) => f.start(open === ALL));
 
 // ---------- sending ----------
 
-const info = (l: League): LeagueInfo => ({ key: l.key, name: l.name, logo: leagueLogo(l), national: !!l.group, ...l.schedule.words });
+const info = (l: League): LeagueInfo => ({ key: l.key, name: l.name, short: l.short ?? l.name, logo: leagueLogo(l), national: !!l.group, ...l.schedule.words });
 
 function sendState() {
-  const state: DeskState = {
-    ...active.state,
-    session,
-    league: info(active.league),
-    leagues: LEAGUES.map(info),
-    scroll: settings.scroll,
-    favorites: picks[active.league.key] ?? [],
-    favoritesReady: picksReady,
-  };
+  const common = { session, leagues: [allInfo, ...LEAGUES.map(info)], scroll: settings.scroll, favoritesReady: picksReady };
+  const feed = feeds.get(open);
+  const state: DeskState | AllState = feed
+    ? { ...feed.state, ...common, league: info(feed.league), favorites: picks[open] ?? [] }
+    : {
+        ...allTeams(openFeeds(), picks),
+        ...common,
+        league: allInfo,
+        picked: Object.fromEntries(Object.entries(picks).map(([league, teams]) => [league, teams.length])),
+      };
   DeskThing.send({ type: MSG.STATE, payload: state } as any);
 }
 
 function openLeague(key: unknown) {
-  const next = feeds.get(key as string);
-  if (next && next !== active) {
-    active.stop();
-    active = next;
-    if (running) active.start();
+  if (key !== open && (key === ALL || feeds.has(key as string))) {
+    feeds.forEach((f) => f.stop());
+    open = key as string;
+    if (running) startFeeds();
   }
   sendState(); // what it had last time, or "loading"
 }
@@ -69,7 +75,7 @@ async function loadPicks(): Promise<void> {
     if (!saved || saved.data?.picks || saved.data?.favorites) {
       setTimeout(async () => {
         await loadPicks();
-        if (picksReady) active.refreshNow(); // polling began without them, so get their totals now
+        if (picksReady) startFeeds(); // polling began without them, so get their totals now
       }, RETRY_MS);
       return;
     }
@@ -78,7 +84,7 @@ async function loadPicks(): Promise<void> {
   const all = data?.picks ?? { nfl: data?.favorites };
   picks = Object.fromEntries(Object.entries(all).map(([league, teams]) => [league, strings(teams)]));
   picksReady = true;
-  if (active.state.teams.length) sendState();
+  if (open === ALL || feeds.get(open)!.state.teams.length) sendState();
 }
 
 function savePicks(payload: any) {
@@ -124,13 +130,13 @@ const start = async () => {
   switched = false;
   loadSettings();
   await loadPicks();
-  active.start();
+  startFeeds();
 };
 
 const stop = async () => {
   running = false;
   stopLinking();
-  active.stop();
+  feeds.forEach((f) => f.stop());
   console.log("[Sports Desk] stopped");
   // Close this copy ourselves (it runs in its own thread, so only Sports Desk exits).
   // During an update DeskThing otherwise ends it after the new copy has started, and
@@ -153,8 +159,8 @@ DeskThing.on(MSG.SET as any, (data: any) => {
     openLeague(data.payload);
   }
   if (data?.request === "favorites") savePicks(data.payload);
-  if (data?.request === "period") active.pickPeriod(data.payload);
-  if (data?.request === "active") active.inUse();
+  if (data?.request === "period") feeds.get(open)?.pickPeriod(data.payload);
+  if (data?.request === "active") feeds.get(open)?.inUse();
 });
 
 DeskThing.on(DESKTHING_EVENTS.SETTINGS, (data: any) => {

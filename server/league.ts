@@ -6,6 +6,7 @@ export type League = {
   key: string; // ESPN's name for it, also used for the saved picks, e.g. "nfl"
   sport: string; // ESPN's name for the sport, e.g. "football"
   name: string; // e.g. "NFL"
+  short?: string; // the name where there is little room
   logo?: string; // path on ESPN's image server, if it isn't in the usual place
   schedule: Schedule; // by week or by day
   rename?: Record<string, string>; // team abbreviations to show instead of ESPN's

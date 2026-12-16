@@ -41,6 +41,7 @@ export const college: League = {
   key: "college-football",
   sport: "football",
   name: "College football",
+  short: "College",
   logo: "/redesign/assets/img/icons/NCAASports_Football.png",
   schedule: byWeekAndBowls,
   group: { id: "80", darkLogos: ["12"] }, // the top division (FBS); Conference USA's logo is dark blue

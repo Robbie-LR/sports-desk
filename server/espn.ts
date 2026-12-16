@@ -81,12 +81,12 @@ const conferenceLogo = (id: string, onWhite: boolean) =>
 
 // Start of a game in this PC's time zone. The Car Thing can't do this itself: its clock is
 // set to UTC and its browser can't format times.
-function startText(l: League, date: string | undefined, timeKnown: boolean): Pick<Game, "day" | "time" | "when"> {
+function startText(l: League, date: string | undefined, timeKnown: boolean): Pick<Game, "start" | "day" | "time" | "when"> {
   const d = new Date(date ?? "");
-  if (isNaN(d.getTime())) return { day: "", time: "TBD", when: "TBD" };
+  if (isNaN(d.getTime())) return { start: 0, day: "", time: "TBD", when: "TBD" };
   const weekday = d.toLocaleDateString("en-US", { weekday: "short" });
   const time = timeKnown ? d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "TBD";
-  return { day: `${weekday} ${d.getMonth() + 1}/${d.getDate()}`, time, when: `${l.schedule.day(d) || weekday} ${time}` };
+  return { start: d.getTime(), day: `${weekday} ${d.getMonth() + 1}/${d.getDate()}`, time, when: `${l.schedule.day(d) || weekday} ${time}` };
 }
 
 // Very short status for the narrow scores column: "F", "3rd", "Half", "Sat" or "7:30".

@@ -3,6 +3,7 @@
 import { DeskThing } from "@deskthing/server";
 import { SETTING_TYPES, type AppSettings } from "@deskthing/types";
 import type { ScrollSpeed } from "../shared/types";
+import { ALL, ALL_NAME } from "./all";
 import { LEAGUES } from "./leagues";
 
 export type Settings = { firstLeague: string; scroll: ScrollSpeed };
@@ -12,12 +13,12 @@ export type Settings = { firstLeague: string; scroll: ScrollSpeed };
 const FORM = {
   firstLeague: {
     id: "firstLeague",
-    version: LEAGUES.map((l) => l.key).join("+"),
+    version: [ALL, ...LEAGUES.map((l) => l.key)].join("+"),
     type: SETTING_TYPES.SELECT,
-    label: "League to open first",
-    description: "The league you see when you open Sports Desk on the Car Thing.",
+    label: "What to open first",
+    description: "What you see when you open Sports Desk on the Car Thing: one league, or your teams from all of them.",
     value: LEAGUES[0].key,
-    options: LEAGUES.map((l) => ({ label: l.name, value: l.key })),
+    options: [{ label: ALL_NAME, value: ALL }, ...LEAGUES.map((l) => ({ label: l.name, value: l.key }))],
   },
   scroll: {
     id: "scroll",
