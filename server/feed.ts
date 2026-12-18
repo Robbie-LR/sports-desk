@@ -5,15 +5,16 @@ import type { Game, GameState, LeagueState, Odds, StatLine, Team } from "../shar
 import * as espn from "./espn";
 import type { League } from "./league";
 
-const LIVE_POLL_MS = 30_000; // a game is in progress
-const SOON_POLL_MS = 60_000; // a game starts within 15 minutes
-const IDLE_POLL_MS = 10 * 60_000; // nothing happening
+// How often to poll while a game is in progress (`live`) and while none is (`idle`) are settings.
+const SOON_POLL_MS = 60_000; // a game starts within 15 minutes, or ESPN couldn't be reached
 const LEADERS_EVERY_MS = 30 * 60_000;
 const TEAMS_EVERY_MS = 24 * 60 * 60_000;
 const MATCHUP_EVERY_MS = 30 * 60_000; // team totals when the game isn't live
 const NEXT_GAMES_EVERY_MS = 30 * 60_000;
 const SEASON_ODDS_EVERY_MS = 30 * 60_000;
 const SEASON_ODDS_RETRY_MS = 5 * 60_000;
+const STANDINGS_EVERY_MS = 10 * 60_000; // and when a game has ended
+const STANDINGS_RETRY_MS = 2 * 60_000;
 const REQUESTS_AT_ONCE = 6;
 const PICKED_PERIOD_MS = 30 * 60_000; // go back to the current week or day after this long without input
 
@@ -49,6 +50,8 @@ export class Feed {
   private lastTeamsFetch = 0;
   private teams: Team[] = []; // the league's own, without opponents from elsewhere
   private nextSeasonOdds = 0;
+  private nextStandings = 0;
+  private finals = -1; // games over in the current period, at the last standings
 
   // Things ESPN's scoreboard doesn't include, kept by game id between polls.
   private oddsById = new Map<string, { odds?: Odds; closing: boolean }>();
@@ -59,6 +62,7 @@ export class Feed {
     readonly league: League,
     private favorites: () => string[],
     private changed: () => void, // called when `state` has something new to show
+    private rates: () => { live: number; idle: number },
   ) {}
 
   start(favoritesOnly = false) {
@@ -181,6 +185,25 @@ export class Feed {
     }
   }
 
+  // Also beside the scores. Again when a game has ended, and a few minutes later, as ESPN can
+  // take a moment to count it.
+  private async refreshStandings(games: Game[]): Promise<void> {
+    if (!this.league.standings) return;
+    const now = Date.now();
+    const finals = games.filter((g) => g.state === "post").length;
+    if (now < this.nextStandings && finals === this.finals) return;
+    this.nextStandings = now + STANDINGS_RETRY_MS;
+    const ended = finals !== this.finals && this.finals >= 0;
+    this.finals = finals;
+    try {
+      this.state.standings = { ...(await espn.standingsTable(this.league, this.teams)), updatedText: clockText() };
+      this.nextStandings = now + (ended ? STANDINGS_RETRY_MS * 2 : STANDINGS_EVERY_MS);
+      this.changed();
+    } catch (err) {
+      console.error(`[Sports Desk] ${this.league.name}: standings failed:`, err);
+    }
+  }
+
   // ---------- polling ----------
 
   // `id` is the poll loop this belongs to. If another loop has taken over by the time ESPN
@@ -227,6 +250,7 @@ export class Feed {
       state.error = undefined;
       this.changed(); // scores right away, then again with the odds and team totals
       void this.refreshSeasonOdds(sb.season);
+      if (!picked) void this.refreshStandings(sb.games);
 
       let next: Game[] = [];
       try {
@@ -243,10 +267,11 @@ export class Feed {
       state.nextGames = next;
       this.changed();
 
-      if (sb.games.some((g) => g.state === "in")) return LIVE_POLL_MS;
-      if (sb.starts.some((t) => t - now < 15 * 60_000 && t - now > -60 * 60_000)) return SOON_POLL_MS;
+      const { live, idle } = this.rates();
+      if (sb.games.some((g) => g.state === "in")) return live;
+      if (sb.starts.some((t) => t - now < 15 * 60_000 && t - now > -60 * 60_000)) return Math.min(SOON_POLL_MS, idle);
       // Wake up in time to go back to the current period.
-      return picked ? Math.min(IDLE_POLL_MS, Math.max(1_000, this.lastInput + PICKED_PERIOD_MS - Date.now())) : IDLE_POLL_MS;
+      return picked ? Math.min(idle, Math.max(1_000, this.lastInput + PICKED_PERIOD_MS - Date.now())) : idle;
     } catch (err) {
       if (id !== this.loopId) return 0;
       // Keep showing the last good data, with a note, and retry in a minute.

@@ -16,15 +16,19 @@ export type League = {
   group?: { id: string; logos?: Record<string, string>; darkLogos: string[] };
   polls?: { type: string; title: string }[]; // rankings of teams, by ESPN's name for them
   tv?: (name: string) => string; // a shorter version of ESPN's list of channels
+  localTv?: boolean; // without a national channel, name the teams' local one
+
   note?: (headline: string) => string; // a shorter version of ESPN's name for a special game
   situation?: (situation: any, detail: string) => string; // extra line during a game, from ESPN's "situation" and status
   // Before a game, ESPN's game page has the teams' season averages in some leagues ("game").
   // In others they need a request per team ("team").
   seasonStats: "game" | "team";
   seasonLeaders?: "team"; // ask per team for the season's top players too, instead of taking the game page's
-  stats: StatDef[]; // the rows under the score
+  stats: StatDef[]; // the rows under the score, then those only on the full screen (`extra`)
   leaders: LeaderDef[];
   odds: OddsDef;
+  // The standings screen, by division: how many teams per conference make the playoffs.
+  standings?: { playoffSpots: number };
 };
 
 // "East 1st Round, Game 1" for ESPN's "East 1st Round - Game 1", in leagues that play a series.
@@ -35,6 +39,9 @@ export type TopPlayer = PlayerText & { player: string };
 export type StatDef = {
   // During and after a game.
   label: string;
+  extra?: boolean; // a team number for the full screen only, without a top player
+  better?: Better; // which team gets the longer bar; none without
+
   // The team's number. `totals` has ESPN's team stats by name, `players` its tables of players.
   total: (totals: Map<string, string>, players: any[]) => string;
   // The top player: from ESPN's list, by its name for the category, or found in its tables.
@@ -50,15 +57,22 @@ export type StatDef = {
 // `starters` has hockey's goalies or baseball's starting pitcher, who have their own list at ESPN.
 export type SeasonDef = {
   label: string;
+  better?: Better; // if it isn't the same as during the game
+
   total: string | ((totals: Map<string, string>, starters: any[]) => string); // ESPN's name, or how to work it out
   leader?: string;
   top?: (starters: any[]) => TopPlayer | undefined;
 };
 
+export type Better = "higher" | "lower";
+
 export type LeaderDef = {
   name: string; // ESPN's name
   title: string;
   format?: (row: { value: number; displayValue: string }) => string; // if ESPN's own text isn't right
+  // Only players with at least this much of a stat per team game, by ESPN's group and name.
+  // ESPN's own list has none, so a backup with a few good passes leads it.
+  minimum?: { stat: string; perGame: number };
 };
 
 export type OddsDef = {

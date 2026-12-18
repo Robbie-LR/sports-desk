@@ -23,6 +23,7 @@ export const nhl: League = {
   stats: [
     {
       label: "Shots",
+      better: "higher",
       total: (totals) => totals.get("shotsTotal") ?? "",
       top: (tables) => {
         const p = most(skaters(tables), (x) => x.num("S")); // "SOG" is for shootout goals
@@ -34,6 +35,7 @@ export const nhl: League = {
     {
       // Goals per power play, with the team's top scorer.
       label: "Power play",
+      better: "higher",
       total: (totals) => (totals.get("powerPlayOpportunities") ? `${totals.get("powerPlayGoals")}/${totals.get("powerPlayOpportunities")}` : ""),
       top: (tables) => {
         const p = most(skaters(tables), (x) => x.num("G") * 1.01 + x.num("A")); // as many points: more goals first
@@ -59,14 +61,33 @@ export const nhl: League = {
       },
       season: {
         label: "Goals against per game",
+        better: "lower",
         total: "avgGoalsAgainst",
-        // The goalie who played the most: ESPN doesn't tell who starts.
+        // The starter ESPN expects or has confirmed. If it names none, the goalie who played the most.
         top: (list) => {
           const number = (g: any, name: string) => String(g.statistics?.find((s: any) => s.name === name)?.displayValue ?? "");
-          const g = most(list, (x) => Number(number(x, "games")) || 0);
-          return g && { player: g.shortName ?? g.displayName, text: number(g, "savePct"), long: `${number(g, "avgGoalsAgainst")} GAA, ${number(g, "savePct")}` };
+          const g = list.find((x) => x.starting) ?? most(list, (x) => Number(number(x, "games")) || 0);
+          if (!g) return undefined;
+          // "confirmed, 2.40 GAA" leaves room for the name on the full screen; home has the save percentage.
+          const gaa = `${number(g, "avgGoalsAgainst")} GAA`;
+          const long = g.starting ? `${g.starting.toLowerCase()}, ${gaa}` : `${gaa}, ${number(g, "savePct")}`;
+          return { player: g.shortName ?? g.displayName ?? g.athlete?.shortName, text: number(g, "savePct"), long };
         },
       },
+    },
+    // Only on the full screen. Before a game ESPN has neither for the season, so two others.
+    {
+      label: "Hits",
+      extra: true,
+      total: (totals) => totals.get("hits") ?? "",
+      season: { label: "Penalty kill %", better: "higher", total: "penaltyKillPct" },
+    },
+    {
+      label: "Faceoffs won",
+      extra: true,
+      better: "higher",
+      total: (totals) => totals.get("faceoffsWon") ?? "",
+      season: { label: "Shots against per game", better: "lower", total: "avgShotsAgainst" },
     },
   ],
   leaders: [

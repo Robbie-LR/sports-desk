@@ -11,6 +11,7 @@ export const basketballStats: StatDef[] = [
   {
     // The team's points are the score right above, so show how well it shot instead.
     label: "Shooting",
+    better: "higher",
     total: (totals) => (totals.get("fieldGoalPct") ? `${totals.get("fieldGoalPct")}%` : ""),
     leader: "points",
     // "14/27 FG, 9/10 FT" is the summary; free throws don't fit.
@@ -23,6 +24,7 @@ export const basketballStats: StatDef[] = [
   },
   {
     label: "Rebounds",
+    better: "higher",
     total: (totals) => totals.get("totalRebounds") ?? "",
     leader: "rebounds",
     player: justValue,
@@ -31,11 +33,27 @@ export const basketballStats: StatDef[] = [
   },
   {
     label: "Assists",
+    better: "higher",
     total: (totals) => totals.get("assists") ?? "",
     leader: "assists",
     player: justValue,
     season: { label: "Assists per game", total: "avgAssists", leader: "assistsPerGame" },
     seasonPlayer: justValue,
+  },
+  // Only on the full screen.
+  {
+    label: "Three-pointers",
+    extra: true,
+    better: "higher",
+    total: (totals) => (totals.get("threePointFieldGoalsMade-threePointFieldGoalsAttempted") ?? "").replace("-", "/"), // "12-33"
+    season: { label: "Three-point %", total: (totals) => (totals.get("threePointFieldGoalPct") ? `${totals.get("threePointFieldGoalPct")}%` : "") },
+  },
+  {
+    label: "Turnovers",
+    extra: true,
+    better: "lower",
+    total: (totals) => totals.get("totalTurnovers") ?? totals.get("turnovers") ?? "",
+    season: { label: "Turnovers per game", total: "avgTotalTurnovers" },
   },
 ];
 
@@ -63,6 +81,7 @@ export const nba: League = {
   schedule: byDay,
   rename: { UTAH: "UTA" }, // the only one with four letters, too wide next to a score
   note: playoffRound,
+  localTv: true, // most games are only on the teams' own channels
   seasonStats: "game",
   stats: basketballStats,
   leaders: basketballLeaders,

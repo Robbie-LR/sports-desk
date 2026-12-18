@@ -1,5 +1,6 @@
 // "All my teams": the favorites of every league on one screen. It is opened like a league, but
 // has no data of its own: it picks the favorites' games out of the leagues' feeds.
+import { placesOf } from "../shared/places";
 import { slidesOf } from "../shared/slides";
 import type { AllState, Game, LeagueInfo, MyGame, Team } from "../shared/types";
 import type { Feed } from "./feed";
@@ -41,10 +42,14 @@ export function allTeams(
   feeds: Feed[], // of the leagues with favorites
   picks: Record<string, string[]>,
   now = Date.now(),
-): Pick<AllState, "mine" | "teams" | "updatedText" | "loading" | "error"> {
+): Pick<AllState, "mine" | "teams" | "places" | "standingsIn" | "updatedText" | "loading" | "error"> {
   const mine: MyGame[] = [];
   const teams: Record<string, Team[]> = {};
-  for (const { league, current: state, updatedAt } of feeds) {
+  const places: Record<string, Record<string, string>> = {};
+  const standingsIn: string[] = [];
+  for (const { league, current: state, state: full, updatedAt } of feeds) {
+    if (league.standings) standingsIn.push(league.key);
+    if (full.standings) places[league.key] = placesOf(full.standings); // for the current week
     if (!updatedAt) continue; // still loading
     const favorites = (picks[league.key] ?? []).filter((abbr) => state.teams.some((t) => t.abbr === abbr));
     if (!favorites.length) continue;
@@ -64,6 +69,8 @@ export function allTeams(
   return {
     mine,
     teams,
+    places,
+    standingsIn,
     updatedText: latest?.state.updatedText ?? "",
     loading: feeds.some((f) => !f.updatedAt && !f.state.error),
     error: feeds.find((f) => f.state.error)?.state.error,

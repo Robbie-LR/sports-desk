@@ -1,21 +1,27 @@
 // One league's screens.
 // Screens: home, myteam (full-screen team panel), scores, leaders (categories),
 // category (top 10 for one stat), random, picker (teams), periods (which week or day to
-// show), odds (season odds overview), oddslist (one of its pages, see odds.tsx), leagues.
+// show), odds (season odds overview), oddslist (one of its pages, see odds.tsx), leagues,
+// standings (NFL: a division, or a conference by seed; see standings.tsx).
 // Controls: dial turn = move, dial press = open/select, back = up one level,
 // top buttons 1-4 = My teams / Scores / Leaders / Random stat, hold 1 = team picker,
-// hold 2 = week or day picker, hold 3 = season odds, hold 4 = leagues.
+// hold 2 = week or day picker, hold 3 = season odds, hold 4 = leagues. In the NFL the button
+// above the dial opens the standings, and closes them again; held, it does what DeskThing has
+// set for it. On the full screen and the standings a sideways swipe also goes to the next or
+// previous team or division.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DeskThing } from "@deskthing/client";
+import { placesOf } from "../shared/places";
 import { slidesOf } from "../shared/slides";
 import { type DeskState, type Game, MSG, type Team } from "../shared/types";
-import { fitSize } from "./fit";
-import { GameRow, GroupTiles, Header, LeagueLogo, LeagueTiles, Poll, ScoreLine, Shell, TEAM_ROTATE_MS, Tap, TeamLogo, TeamPanel, clamp, wrap } from "./ui";
+import { fitSize, textWidth } from "./fit";
+import { GameRow, GroupTiles, Header, LeagueLogo, LeagueTiles, Poll, ScoreLine, Shell, Swipe, TEAM_ROTATE_MS, Tap, TeamLogo, TeamPanel, clamp, slideClass, wrap } from "./ui";
 import { OddsOverviewRow, OddsPageView, oddsPages, oddsRows } from "./odds";
+import { ConferenceTable, DivisionTable, STANDINGS_HEIGHT, type StandingsView, conferencesOf, seeded } from "./standings";
 import { teamShades } from "./teamColor";
 import { type HwAction, useHardware } from "./useHardware";
 
-export type Screen = "home" | "myteam" | "scores" | "leaders" | "category" | "random" | "picker" | "periods" | "odds" | "oddslist" | "leagues";
+export type Screen = "home" | "myteam" | "scores" | "leaders" | "category" | "random" | "picker" | "periods" | "odds" | "oddslist" | "leagues" | "standings";
 // Dial order on home, and what top buttons 1-4 open.
 const TILES: Screen[] = ["myteam", "scores", "leaders", "random"];
 const HOLDS: Screen[] = ["picker", "periods", "odds", "leagues"]; // the same buttons, held
@@ -47,6 +53,8 @@ const Desk: React.FC<{
   const [rotate, setRotate] = useState(0); // drives the league leader on home
   const [randomSeed, setRandomSeed] = useState(() => Math.random());
   const periodsFrom = useRef<Screen>("home"); // where the week or day picker was opened
+  const standingsFrom = useRef<Screen>("home"); // and the standings
+  const [standView, setStandView] = useState<StandingsView>("division");
   const [visiting, setVisiting] = useState(!!visit);
 
   useEffect(() => {
@@ -85,10 +93,33 @@ const Desk: React.FC<{
   }, [desk.games, favs]);
 
   const oRows = useMemo(() => oddsRows(desk.seasonOdds, favorites), [desk.seasonOdds, favorites]);
+  const standings = desk.standings;
+  const divisions = standings?.divisions ?? [];
+  const conferences = useMemo(() => conferencesOf(standings), [standings]);
+  const places = useMemo(() => placesOf(standings), [standings]);
+  // Of these divisions, the index of the one holding the earliest-picked favorite, or -1.
+  const firstFavDivision = useCallback(
+    (list: { d: (typeof divisions)[number]; i: number }[]) => {
+      for (const abbr of favorites) {
+        const hit = list.find(({ d }) => d.rows.some((r) => r.abbr === abbr));
+        if (hit) return hit.i;
+      }
+      return -1;
+    },
+    [favorites],
+  );
+  const pageCount = standView === "division" ? divisions.length : conferences.length;
   const oPages = useMemo(() => oddsPages(oRows, favorites), [oRows, favorites]);
 
   const slides = useMemo(() => slidesOf(desk, favorites), [desk, favorites]);
   const slideNow = wrap(slideIdx, slides.length);
+  // On the full screen the dial and a swipe both move to the next or previous team, and the
+  // card comes in from that side. 0 until the first move, so opening it only fades in.
+  const [slideDir, setSlideDir] = useState(0);
+  const step = (dir: number) => {
+    setSlideDir(dir);
+    setSlideIdx(wrap(slideNow + dir, slides.length));
+  };
 
   // Home moves to the next team every 30 seconds. Opening another screen pauses it.
   useEffect(() => {
@@ -120,6 +151,17 @@ const Desk: React.FC<{
         setPickIdx(0);
       }
       if (s === "periods" && (!periods.length || screen === "periods")) return;
+      if (s === "standings") {
+        // Pressed again, it closes them.
+        if (screen === "standings") return standingsFrom.current === "home" ? goHome() : setScreen(standingsFrom.current);
+        standingsFrom.current = screen;
+        setStandView("division");
+        // Start on the division of the first favorite team (in the order they were picked).
+        setListIdx(Math.max(0, firstFavDivision(divisions.map((d, i) => ({ d, i })))));
+        setSlideDir(0);
+        setScreen(s);
+        return;
+      }
       if (s === "random" && screen === "random") setRandomSeed(Math.random());
       setListIdx(0);
       if (s === "periods") {
@@ -128,9 +170,10 @@ const Desk: React.FC<{
       }
       // Start on the next league, so that holding the button and pressing the dial switches.
       if (s === "leagues") setListIdx(wrap(leagues.findIndex((l) => l.key === league.key) + 1, leagues.length));
+      setSlideDir(0);
       setScreen(s);
     },
-    [desk.favorites, desk.favoritesReady, periods, period, leagues, league, screen],
+    [desk.favorites, desk.favoritesReady, periods, period, leagues, league, screen, divisions, firstFavDivision, goHome],
   );
 
   const saveFavorites = useCallback(() => {
@@ -200,7 +243,31 @@ const Desk: React.FC<{
     setScreen("oddslist");
   };
 
+  // In the standings: the next division or conference.
+  const turnStandings = (dir: number) => {
+    setSlideDir(dir);
+    setListIdx((i) => wrap(i + dir, pageCount));
+  };
+  // Between one division and its whole conference.
+  const flipStandings = () => {
+    if (standView === "division") {
+      setListIdx(Math.max(0, conferences.indexOf(divisions[clamp(listIdx, divisions.length)]?.conference)));
+      setStandView("conference");
+    } else {
+      const conference = conferences[clamp(listIdx, conferences.length)];
+      const inIt = divisions.map((d, i) => ({ d, i })).filter(({ d }) => d.conference === conference);
+      const mine = firstFavDivision(inIt);
+      setListIdx(mine >= 0 ? mine : inIt[0]?.i ?? 0);
+      setStandView("division");
+    }
+    setSlideDir(0);
+  };
+
   const onAction = (a: HwAction) => {
+    if (a.kind === "m") {
+      open("standings");
+      return;
+    }
     if (a.kind === "preset") {
       open((a.long ? HOLDS : TILES)[a.n - 1]);
       return;
@@ -209,6 +276,7 @@ const Desk: React.FC<{
       if (screen === "picker") leavePicker();
       else if (screen === "category") setScreen("leaders"); // listIdx still points at it
       else if (screen === "periods" && periodsFrom.current !== "home") open(periodsFrom.current);
+      else if (screen === "standings" && standingsFrom.current !== "home") setScreen(standingsFrom.current);
       else if (screen === "oddslist") {
         setListIdx(oPages[clamp(listIdx, oPages.length)]?.row ?? 0);
         setScreen("odds");
@@ -221,7 +289,7 @@ const Desk: React.FC<{
         else open(TILES[homeIdx]);
         break;
       case "myteam":
-        if (a.kind === "move") setSlideIdx(wrap(slideNow + a.dir, slides.length));
+        if (a.kind === "move") step(a.dir);
         else open("picker");
         break;
       case "scores":
@@ -258,9 +326,13 @@ const Desk: React.FC<{
       case "random":
         setRandomSeed(Math.random());
         break;
+      case "standings":
+        if (a.kind === "move") turnStandings(a.dir);
+        else flipStandings();
+        break;
     }
   };
-  useHardware(onAction, screen !== "home", desk.scroll);
+  useHardware(onAction, screen !== "home", desk.scroll, !!standings);
 
   // Keep the dial highlight visible in scrolling lists.
   const selectedRef = useRef<HTMLDivElement | null>(null);
@@ -350,6 +422,47 @@ const Desk: React.FC<{
     );
   }
 
+  if (screen === "standings") {
+    const at = clamp(listIdx, pageCount);
+    const division = standView === "division" ? divisions[at] : undefined;
+    const conference = standView === "conference" ? conferences[at] : undefined;
+    const title = division ? division.name : conference ? `${conference} playoff picture` : "Standings";
+    const other = division ? `the ${division.conference}` : "divisions";
+    return (
+      <Shell>
+        <Header
+          title={title}
+          right={
+            standings && (
+              <>
+                <Tap onClick={flipStandings} className="-my-3 py-3">
+                  Press for {other}
+                </Tap>
+                <span>
+                  {at + 1} of {pageCount}
+                </span>
+              </>
+            )
+          }
+        />
+        {standings ? (
+          // A fixed height: the Car Thing's Chromium 69 doesn't shrink a full-height box to fit
+          // under the header, so the last rows would end up below the screen.
+          <div className="shrink-0 overflow-hidden" style={{ height: STANDINGS_HEIGHT }}>
+          <Swipe onSwipe={turnStandings}>
+            <div key={`${standView} ${at}`} className={`w-full h-full flex flex-col ${slideClass(slideDir) || "fade-in"}`}>
+              {division && <DivisionTable division={division} teams={teamMap} favs={favs} />}
+              {conference && <ConferenceTable rows={seeded(standings, conference)} spots={standings.playoffSpots} teams={teamMap} favs={favs} />}
+            </div>
+          </Swipe>
+          </div>
+        ) : (
+          <div className="pt-[150px] text-center text-[30px] text-mute">Loading standings</div>
+        )}
+      </Shell>
+    );
+  }
+
   if (screen === "leagues") {
     return <LeagueTiles title="Pick a league" right={`Now showing ${league.name}`} leagues={leagues} selected={listIdx} current={league.key} onPick={pickLeague} />;
   }
@@ -391,14 +504,29 @@ const Desk: React.FC<{
 
   if (screen === "myteam") {
     const editTeams = (
-      <Tap onClick={() => open("picker")} className="-my-3 py-3 font-normal text-white/75 whitespace-nowrap">
+      <Tap onClick={() => open("picker")} className="-my-3 py-3 font-normal text-white/90 whitespace-nowrap">
         Edit teams
       </Tap>
     );
     return (
       <Shell bleed>
         {slides.length ? (
-          <TeamPanel key={slideNow} slide={slides[slideNow]} teams={teamMap} period={period?.label ?? ""} periodPicked={periodPicked} count={slides.length} index={slideNow} corner={editTeams} wide />
+          <Swipe onSwipe={step}>
+            <div key={slideNow} className={`w-full h-full ${slideClass(slideDir)}`}>
+              <TeamPanel
+                slide={slides[slideNow]}
+                teams={teamMap}
+                period={period?.label ?? ""}
+                periodPicked={periodPicked}
+                count={slides.length}
+                index={slideNow}
+                corner={editTeams}
+                blend={desk.cardColors === "blend"}
+                places={periodPicked ? undefined : places}
+                wide
+              />
+            </div>
+          </Swipe>
         ) : (
           <Tap onClick={() => open("picker")} className="m-auto text-[30px]">
             Press to pick your teams
@@ -411,16 +539,13 @@ const Desk: React.FC<{
   if (screen === "scores") {
     return (
       <Shell>
-        <Header title={period ? `${period.label} scores` : "Scores"} right={status} />
+        <Header title={period ? `${period.label} scores` : "Scores"} right={status} bare />
         <div className="flex-1 overflow-y-auto">
-          {games.map((g, i) => {
-            return (
-              <div key={g.id} ref={i === listIdx ? selectedRef : undefined} className="relative">
-                <GameRow game={g} teams={teamMap} />
-                {i === listIdx && <div className="dial-focus absolute top-0 left-0 w-full h-full pointer-events-none" />}
-              </div>
-            );
-          })}
+          {games.map((g, i) => (
+            <div key={g.id} ref={i === listIdx ? selectedRef : undefined}>
+              <GameRow game={g} teams={teamMap} selected={i === listIdx} />
+            </div>
+          ))}
           {!games.length && <div className="pt-[170px] text-center text-[30px] text-mute">{league.emptyText}</div>}
         </div>
       </Shell>
@@ -516,7 +641,11 @@ const Desk: React.FC<{
   const statTile = (i: number, title: string, s: Stat | undefined, sub: (s: Stat) => string) => {
     const letters = s?.player.length ?? 0, long = !!s && letters + s.abbr.length > 16;
     return (
-      <Tap selected={homeIdx === i} onClick={() => open(TILES[i])} className="h-[97px] pl-5 pr-6 flex flex-col justify-center border-t border-line">
+      <Tap
+        selected={homeIdx === i}
+        onClick={() => open(TILES[i])}
+        className={`h-[87px] mt-[5px] mr-[10px] ml-[8px] pl-4 pr-[18px] rounded-[20px] bg-card flex flex-col justify-center ${i === 3 ? "mb-[10px]" : ""}`}
+      >
         <div className="text-[18px] leading-[22px] text-mute">{title}</div>
         <div className="flex items-center leading-[27px] font-bold">
           <span className={`min-w-0 truncate ${letters > 18 ? "text-[17px]" : "text-[20px]"}`}>
@@ -529,18 +658,28 @@ const Desk: React.FC<{
     );
   };
   const listed = games.filter((g) => g !== slides[slideNow]?.game).slice(0, HOME_GAMES);
+  // "NFL scores", or just "Scores" where that doesn't fit beside the logo and the time.
+  const scoresTitle = `${league.short} scores`;
+  const titleFits = textWidth(scoresTitle) * 22 + (leagues.length > 1 ? 36 : 0) + textWidth(desk.error ? "Retrying" : desk.updatedText, false) * 18 + 12 <= 246;
 
   return (
     <Shell bleed>
       <div className="flex-1 flex">
-        <Tap onClick={() => open("myteam")} className="relative w-[476px] shrink-0 h-screen">
-          {slides.length > 0 && (
-            <TeamPanel key={slideNow} slide={slides[slideNow]} teams={teamMap} period={period?.label ?? ""} periodPicked={periodPicked} count={slides.length} index={slideNow} />
+        <Tap onClick={() => open("myteam")} className="w-[476px] shrink-0 h-screen">
+          {slides.length > 0 ? (
+            <TeamPanel key={slideNow} slide={slides[slideNow]} teams={teamMap} period={period?.label ?? ""} periodPicked={periodPicked} count={slides.length} index={slideNow} focused={homeIdx === 0} blend={desk.cardColors === "blend"} places={periodPicked ? undefined : places} />
+          ) : (
+            <div className="pl-[10px] pr-[5px] py-[10px] w-full h-full">
+              <div className={`w-full h-full rounded-[24px] bg-card ${homeIdx === 0 ? "dial-focus" : ""}`} />
+            </div>
           )}
-          {homeIdx === 0 && <div className="dial-focus absolute top-0 left-0 w-full h-full pointer-events-none" />}
         </Tap>
         <div className="flex-1 min-w-0 flex flex-col">
-          <Tap selected={homeIdx === 1} onClick={() => open("scores")} className="h-[286px] mr-[48px] pl-5 pr-[10px] pt-5">
+          <Tap
+            selected={homeIdx === 1}
+            onClick={() => open("scores")}
+            className="h-[271px] mt-[10px] mr-[48px] mb-[5px] ml-[8px] pl-3 pr-[10px] pt-3 rounded-[20px] bg-card overflow-hidden"
+          >
             <div className="flex items-center justify-between text-[18px] leading-[28px] text-mute">
               {/* The league's logo opens the list of leagues. */}
               <Tap
@@ -549,15 +688,15 @@ const Desk: React.FC<{
                   e.stopPropagation();
                   open("leagues");
                 }}
-                className="-ml-5 -my-3 pl-5 pr-3 py-3 flex items-center"
+                className="-ml-3 -my-3 pl-3 pr-3 py-3 flex items-center"
               >
                 {leagues.length > 1 && <LeagueLogo league={league} size={28} />}
-                <span className={`text-[22px] font-bold text-white ${leagues.length > 1 ? "ml-2" : ""}`}>Scores</span>
+                <span className={`text-[22px] font-bold text-white whitespace-nowrap ${leagues.length > 1 ? "ml-2" : ""}`}>{titleFits ? scoresTitle : "Scores"}</span>
               </Tap>
               {status}
             </div>
             {listed.map((g) => (
-              <ScoreLine key={g.id} game={g} />
+              <ScoreLine key={g.id} game={g} teams={teamMap} />
             ))}
             {!games.length && <div className="pt-4 text-[18px] text-mute">{league.emptyText}</div>}
           </Tap>

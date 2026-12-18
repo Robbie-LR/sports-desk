@@ -64,7 +64,8 @@ export const college: League = {
     { name: "sacks", title: "Sacks", format: ({ value }) => String(value) }, // ESPN's text rounds 15.5 to 16
     { name: "interceptions", title: "Interceptions" },
     { name: "passingTouchdowns", title: "Passing TDs" },
-    { name: "quarterbackRating", title: "QB rating", format: ({ value }) => value.toFixed(1) },
+    // The NCAA's minimum: 15 passes per team game.
+    { name: "quarterbackRating", title: "QB rating", format: ({ value }) => value.toFixed(1), minimum: { stat: "passing.passingAttempts", perGame: 15 } },
     { name: "rushingTouchdowns", title: "Rushing TDs" },
     { name: "receptions", title: "Receptions" },
     { name: "receivingTouchdowns", title: "Receiving TDs" },

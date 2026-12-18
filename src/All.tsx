@@ -1,13 +1,14 @@
 // "All my teams": the favorites of every league on one screen.
 // Screens: home (one game as a panel, beside the list of all of them), myteam (the same game on
 // the full screen), list (a row for every game), leagues, teams (whose teams to choose).
-// Controls: on home and myteam the dial goes through the games. Top buttons 1 and 2 open
+// Controls: on home and myteam the dial goes through the games, and on myteam a sideways
+// swipe does too. Top buttons 1 and 2 open
 // myteam and list, hold 1 = teams, hold 4 = leagues. The rest belongs to one league, so it opens
 // that screen in the league of the game being looked at, and leaving it comes back here.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AllState, MyGame, Team } from "../shared/types";
 import type { Screen as LeagueScreen } from "./Desk";
-import { GameRow, Header, LeagueLogo, LeagueTiles, OffLine, OffRow, ScoreLine, Shell, TEAM_ROTATE_MS, Tap, TeamPanel, clamp, wrap } from "./ui";
+import { GameRow, Header, LeagueLogo, LeagueTiles, OffLine, OffRow, ScoreLine, Shell, Swipe, TEAM_ROTATE_MS, Tap, TeamPanel, clamp, slideClass, wrap } from "./ui";
 import { type HwAction, useHardware } from "./useHardware";
 
 type Screen = "home" | "myteam" | "list" | "leagues" | "teams";
@@ -49,6 +50,13 @@ const All: React.FC<{
   const index = Math.max(0, inPanel.findIndex((m) => keyOf(m) === shown));
   const now: MyGame | undefined = inPanel[index];
   const show = (i: number) => inPanel.length && setShown(keyOf(inPanel[wrap(i, inPanel.length)]));
+  // On the full screen the dial and a swipe both move to the next or previous game, and the
+  // card comes in from that side. 0 until the first move, so opening it only fades in.
+  const [slideDir, setSlideDir] = useState(0);
+  const step = (dir: number) => {
+    setSlideDir(dir);
+    show(index + dir);
+  };
 
   useEffect(() => {
     lastShown = shown;
@@ -65,6 +73,7 @@ const All: React.FC<{
   const open = (s: Screen) => {
     setListIdx(s === "leagues" ? wrap(leagues.findIndex((l) => l.key === all.league.key) + 1, leagues.length) : 0);
     setFromList(false);
+    setSlideDir(0);
     setScreen(s);
   };
   const openGame = (i: number) => {
@@ -72,11 +81,14 @@ const All: React.FC<{
     setShown(keyOf(mine[i]));
     setListIdx(i);
     setFromList(true);
+    setSlideDir(0);
     setScreen("myteam");
   };
   const pickLeague = (key: string) => (key === all.league.key ? setScreen("home") : onLeague(key));
 
   const onAction = (a: HwAction) => {
+    // The button above the dial: the standings (only the NFL has them).
+    if (a.kind === "m") return all.standingsIn[0] && onVisit(all.standingsIn[0], "standings");
     if (a.kind === "preset") {
       const there = (a.long ? HOLD : PRESS)[a.n];
       const league = (screen === "list" ? mine[clamp(listIdx, mine.length)] : now)?.league;
@@ -91,7 +103,7 @@ const All: React.FC<{
         else open(now ? "myteam" : "teams");
         break;
       case "myteam":
-        if (move) show(index + move.dir);
+        if (move) step(move.dir);
         else open("teams");
         break;
       case "list":
@@ -108,7 +120,7 @@ const All: React.FC<{
         break;
     }
   };
-  useHardware(onAction, screen !== "home", all.scroll);
+  useHardware(onAction, screen !== "home", all.scroll, all.standingsIn.some((l) => all.picked[l]));
 
   // Keep the game in the panel, or the row under the dial, in view.
   const list = useRef<HTMLDivElement | null>(null);
@@ -152,8 +164,11 @@ const All: React.FC<{
       count={inPanel.length}
       index={index}
       wide={wide}
+      focused={!wide}
+      blend={all.cardColors === "blend"}
+      places={all.places[now.league]}
       corner={
-        <span className="flex items-center font-normal text-white/75 whitespace-nowrap">
+        <span className="flex items-center font-normal text-white/90 whitespace-nowrap">
           {league && <LeagueLogo league={league} size={wide ? 32 : 28} />}
           <span className="ml-2">{league?.short}</span>
         </span>
@@ -161,20 +176,29 @@ const All: React.FC<{
     />
   );
 
-  if (screen === "myteam") return <Shell bleed>{panel(true)}</Shell>;
+  if (screen === "myteam") {
+    return (
+      <Shell bleed>
+        <Swipe onSwipe={step}>
+          <div key={keyOf(now)} className={`w-full h-full ${slideClass(slideDir)}`}>
+            {panel(true)}
+          </div>
+        </Swipe>
+      </Shell>
+    );
+  }
 
   if (screen === "list") {
     return (
       <Shell>
-        <Header title={all.league.name} right={status} />
+        <Header title={all.league.name} right={status} bare />
         <div ref={list} className="flex-1 overflow-y-auto">
           {mine.map((m, i) => {
             const map = teamsOf(m.league);
             const logo = info.get(m.league);
             return (
-              <div key={keyOf(m)} ref={i === listIdx ? selected : undefined} onClick={() => openGame(i)} className="relative">
-                {m.game ? <GameRow game={m.game} teams={map} league={logo} /> : <OffRow slide={m} league={logo} />}
-                {i === listIdx && <div className="dial-focus absolute top-0 left-0 w-full h-full pointer-events-none" />}
+              <div key={keyOf(m)} ref={i === listIdx ? selected : undefined} onClick={() => openGame(i)}>
+                {m.game ? <GameRow game={m.game} teams={map} league={logo} selected={i === listIdx} /> : <OffRow slide={m} league={logo} selected={i === listIdx} />}
               </div>
             );
           })}
@@ -186,14 +210,13 @@ const All: React.FC<{
   return (
     <Shell bleed>
       <div className="flex-1 flex">
-        <Tap onClick={() => open("myteam")} className="relative w-[476px] shrink-0 h-screen">
+        <Tap onClick={() => open("myteam")} className="w-[476px] shrink-0 h-screen">
           {panel(false)}
-          <div className="dial-focus absolute top-0 left-0 w-full h-full pointer-events-none" />
         </Tap>
-        <div className="flex-1 min-w-0 h-screen mr-[48px] flex flex-col">
-          <div className="shrink-0 pl-5 pr-[10px] pt-5 pb-1 flex items-center justify-between text-[18px] leading-[28px] text-mute">
+        <div className="flex-1 min-w-0 mt-[10px] mr-[48px] mb-[10px] ml-[8px] rounded-[20px] bg-card overflow-hidden flex flex-col">
+          <div className="shrink-0 pl-3 pr-[10px] pt-3 pb-1 flex items-center justify-between text-[18px] leading-[28px] text-mute">
             {/* Like the league's logo on the other home screens. */}
-            <Tap onClick={() => open("leagues")} className="-ml-5 -my-3 pl-5 pr-3 py-3 text-[22px] font-bold text-white whitespace-nowrap">
+            <Tap onClick={() => open("leagues")} className="-ml-3 -my-3 pl-3 pr-3 py-3 text-[22px] font-bold text-white whitespace-nowrap">
               {all.league.name}
             </Tap>
             {status}
@@ -203,7 +226,7 @@ const All: React.FC<{
               const l = info.get(key);
               return (
                 <div key={key}>
-                  <div className="h-[40px] pl-5 pt-1 flex items-center text-[18px] text-mute">
+                  <div className="h-[40px] pl-3 pt-1 flex items-center text-[18px] text-mute">
                     {l && <LeagueLogo league={l} size={26} />}
                     <span className="ml-2">{l?.name}</span>
                   </div>
@@ -211,9 +234,9 @@ const All: React.FC<{
                     <Tap
                       key={keyOf(m)}
                       onClick={() => setShown(keyOf(m))}
-                      className={`pl-5 pr-[10px] py-[2px] ${m === now ? "bg-line" : ""}`}
+                      className={`pl-3 pr-[10px] py-[2px] ${m === now ? "bg-white/10" : ""}`}
                     >
-                      <div ref={m === now ? selected : undefined}>{m.game ? <ScoreLine game={m.game} /> : <OffLine slide={m} />}</div>
+                      <div ref={m === now ? selected : undefined}>{m.game ? <ScoreLine game={m.game} teams={teamsOf(m.league)} /> : <OffLine slide={m} />}</div>
                     </Tap>
                   ))}
                 </div>

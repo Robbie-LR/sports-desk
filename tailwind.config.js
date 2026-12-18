@@ -15,6 +15,9 @@ export default {
         line: "#23272f", // thin dividers
         mute: "#8b939e", // secondary text
         live: "#4ade80", // games in progress
+        card: "#1d222c", // rounded cards and the dark part of the game card
+        soft: "#b4bbc7", // secondary text on a card
+        pale: "#d5d9e2", // the same where it is larger, on the full screen and on game cards
       },
     },
   },

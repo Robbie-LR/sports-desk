@@ -1,8 +1,8 @@
 // Reads one league's data from ESPN's public site API and trims it to the shapes in
 // shared/types.ts. The API is free and keyless but UNOFFICIAL and undocumented, so
 // everything that knows its formats lives in this file, schedule.ts and leagues/.
-import type { DivisionOdds, Game, GameState, LeaderList, Odds, OddsEntry, OddsList, SeasonOdds, SideStat, StatLine, Team, TeamGroup } from "../shared/types";
-import type { League, StatDef, TopPlayer } from "./league";
+import type { DivisionOdds, Game, GameState, LeaderList, Odds, OddsEntry, OddsList, SeasonOdds, SideStat, StandingGroup, StandingRow, Standings, StatLine, Team, TeamGroup } from "../shared/types";
+import type { League, LeaderDef, StatDef, TopPlayer } from "./league";
 import type { When } from "./schedule";
 
 const site = (l: League) => `https://site.api.espn.com/apis/site/v2/sports/${l.sport}/${l.key}`;
@@ -121,6 +121,17 @@ const moneyline = (v: unknown) => {
 // "BUF -2.5", with the abbreviation we use for that team.
 const lineText = (l: League, details: string) => details.replace(/^\S+/, (abbr) => renamed(l, abbr));
 
+// The channel: the national one, or in leagues with `localTv` the home team's local one, else
+// the visitors'. Streaming services are left out: in the NBA every team has its own.
+function channel(l: League, comp: any): string {
+  const national = String(comp.broadcast ?? "");
+  if (national || !l.localTv) return l.tv?.(national) ?? national;
+  const local = (comp.geoBroadcasts ?? []).filter((b: any) => b.type?.shortName === "TV" && b.media?.shortName);
+  const name = String((local.find((b: any) => b.market?.type === "Home") ?? local[0])?.media?.shortName ?? "");
+  // "Arizona's Family 3TV", "Spectrum Sports Net", "KFAA-TV"
+  return name.replace(/^Arizona's Family /, "").replace(/ Sports Net$/, " SN").replace(/-TV$/, "");
+}
+
 // The order to list games in: live, upcoming, final. With rankings the best teams come first.
 // In a period that goes on for weeks it's by date, and yesterday's results come before the
 // upcoming games.
@@ -206,13 +217,20 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
       const abbr = renamed(l, c.team?.abbreviation) || "?";
       if (Number(c.team?.id) > 0 && !opponents.has(abbr)) opponents.set(abbr, toTeam(l, c.team)); // "TBD" has -1 or -2
       const rank = l.polls && c.curatedRank?.current;
+      // Hockey's starting goalie, "Expected" or "Confirmed". The game page doesn't have him.
+      const goalie = (c.probables ?? []).find((p: any) => p.name === "probableStartingGoalie");
+      const starter = String(goalie?.playerId ?? goalie?.athlete?.id ?? "");
       return {
         abbr,
         ...(rank >= 1 && rank <= 25 ? { rank } : undefined),
         score: c.score ?? "",
         record: c.records?.[0]?.summary ?? "",
+        ...(starter ? { starter: { id: starter, confirmed: /confirmed/i.test(goalie.status?.type ?? goalie.status?.name ?? "") } } : undefined),
       };
     };
+    // Football: the team with the ball, by its number. Missing between plays such as at halftime.
+    const ball = String(comp.situation?.possession ?? "");
+    const holder = ball && (comp.competitors ?? []).find((x: any) => String(x.team?.id ?? x.id) === ball)?.homeAway;
     const state = (ev.status?.type?.state ?? "pre") as GameState;
     const timeKnown = comp.timeValid !== false;
     if (state === "pre" && ev.date) starts.push(Date.parse(ev.date));
@@ -238,7 +256,8 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
       home: side("home"),
       away: side("away"),
       situation: state === "in" && comp.situation ? l.situation?.(comp.situation, detail) ?? "" : "",
-      tv: l.tv?.(comp.broadcast ?? "") ?? comp.broadcast ?? "",
+      ...(state === "in" && l.sport === "football" && (holder === "home" || holder === "away") ? { possession: holder } : undefined),
+      tv: channel(l, comp),
       stats: [],
       odds,
     };
@@ -309,11 +328,17 @@ export async function matchup(l: League, game: Game): Promise<StatLine[]> {
   const of = (list: any[] | undefined, abbr: string) => (list ?? []).find((x) => renamed(l, x.team?.abbreviation) === abbr);
   const before = game.state === "pre";
 
-  // Hockey's goalies, or baseball's starting pitcher.
-  const startersOf = (homeAway: "home" | "away"): any[] =>
-    data?.goalies?.[`${homeAway}Team`]?.athletes ??
-    data?.header?.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === homeAway)?.probables ??
-    [];
+  // Hockey's goalies, with the one ESPN expects to start first and marked, or baseball's
+  // starting pitcher.
+  const startersOf = (homeAway: "home" | "away"): any[] => {
+    const list: any[] =
+      data?.goalies?.[`${homeAway}Team`]?.athletes ??
+      data?.header?.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === homeAway)?.probables ??
+      [];
+    const pick = game[homeAway].starter;
+    const i = pick ? list.findIndex((a) => String(a.id ?? a.athlete?.id) === pick.id) : -1;
+    return i < 0 ? list : [{ ...list[i], starting: pick!.confirmed ? "Confirmed" : "Expected" }, ...list.filter((_, j) => j !== i)];
+  };
   const named = startersOf("home").length + startersOf("away").length > 0;
   const seasonOf = (s: StatDef) => (!named && s.noStarters) || s.season;
 
@@ -353,7 +378,11 @@ export async function matchup(l: League, game: Game): Promise<StatLine[]> {
 
   const [away, home] = await Promise.all([side("away"), side("home")]);
   return l.stats
-    .map((s, i) => ({ label: before ? seasonOf(s).label : s.label, away: away[i], home: home[i] }))
+    .map((s, i): StatLine => {
+      const season = before ? seasonOf(s) : undefined;
+      const better = season?.better ?? s.better;
+      return { label: season?.label ?? s.label, away: away[i], home: home[i], ...(better && { better }), ...(s.extra && { extra: true }) };
+    })
     .filter((s) => s.away.total || s.home.total || s.away.player || s.home.player);
 }
 
@@ -376,38 +405,88 @@ const LEADERS_PER_LIST = 10;
 // The leaders from ESPN's other API, for when its ready-made lists fail, which they do now and
 // then. This one only has the players' numbers, so their names are looked up. Without "qualified"
 // it includes players with a game or two, and for college it has the smaller ones' players too.
-async function coreLeaders(l: League, teams: Team[]): Promise<any[]> {
+async function coreLeaderData(l: League, limit: number): Promise<{ y: number; data: any }> {
   const { year } = (await getJson(core(l))).season;
-  const limit = l.group ? 400 : 50; // in college most of the first ones play for smaller colleges
   const load = (y: number) => getJson(`${core(l)}/seasons/${y}/types/2/leaders?limit=${limit}&qualified=true`).then((data) => ({ y, data }));
-  const { y, data } = await load(year).catch(() => load(year - 1)); // before opening day: last season's
-  const idOf = (x: any) => idIn(x.athlete?.$ref, "athletes");
-  const teamOf = (x: any) => teams.find((t) => t.id === idIn(x.team?.$ref, "teams"));
-  const cats: any[] = (data?.categories ?? [])
-    .filter((c: any) => l.leaders.some((x) => x.name === c.name))
-    .map((c: any) => ({ name: c.name, leaders: c.leaders.filter((x: any) => idOf(x) && teamOf(x)).slice(0, LEADERS_PER_LIST) }));
-  await loadPlayers(l, y, cats.flatMap((c) => c.leaders.map(idOf)));
-  return cats.map((c) => ({
-    name: c.name,
-    leaders: c.leaders.map((x: any) => ({
-      ...x,
-      athlete: { shortName: players.get(playerKey(l, y, idOf(x)))?.name },
-      team: { abbreviation: teamOf(x)?.abbr },
-    })),
+  return load(year).catch(() => load(year - 1)); // before opening day: last season's
+}
+
+const athleteId = (x: any) => idIn(x.athlete?.$ref, "athletes");
+const teamIn = (teams: Team[], x: any) => teams.find((t) => t.id === idIn(x.team?.$ref, "teams"));
+
+// The same shape as ESPN's ready-made lists, with names and teams filled in.
+async function withNames(l: League, y: number, teams: Team[], list: any[]): Promise<any[]> {
+  await loadPlayers(l, y, list.map(athleteId));
+  return list.map((x: any) => ({
+    ...x,
+    athlete: { shortName: players.get(playerKey(l, y, athleteId(x)))?.name },
+    team: { abbreviation: teamIn(teams, x)?.abbr },
   }));
 }
 
+async function coreLeaders(l: League, teams: Team[]): Promise<any[]> {
+  const { y, data } = await coreLeaderData(l, l.group ? 400 : 50); // in college most of the first ones play for smaller colleges
+  const cats: any[] = (data?.categories ?? [])
+    .filter((c: any) => l.leaders.some((x) => x.name === c.name))
+    .map((c: any) => ({ name: c.name, leaders: c.leaders.filter((x: any) => athleteId(x) && teamIn(teams, x)).slice(0, LEADERS_PER_LIST) }));
+  return Promise.all(cats.map(async (c) => ({ name: c.name, leaders: await withNames(l, y, teams, c.leaders) })));
+}
+
+// A player's amount of one stat per team game, e.g. passes. It is one request per player, so
+// the answers are kept for a while.
+const PER_GAME_KEEP_MS = 6 * 3_600_000;
+const perGameKnown = new Map<string, { at: number; perGame: number }>();
+async function perGame(l: League, season: number, id: string, stat: string): Promise<number> {
+  const key = `${l.key}/${season}/${id}/${stat}`;
+  const known = perGameKnown.get(key);
+  if (known && Date.now() - known.at < PER_GAME_KEEP_MS) return known.perGame;
+  const [group, name] = stat.split(".");
+  const data = await getJson(`${core(l)}/seasons/${season}/types/2/athletes/${id}/statistics`);
+  const stats: any[] = (data?.splits?.categories ?? []).find((c: any) => c.name === group)?.stats ?? [];
+  const num = (n: string) => Number(stats.find((s) => s.name === n)?.value) || 0;
+  const games = num("teamGamesPlayed");
+  const value = games ? num(name) / games : 0;
+  perGameKnown.set(key, { at: Date.now(), perGame: value });
+  return value;
+}
+
+// A list without the players who don't have enough of `minimum`, looked up in rank order
+// until there are enough.
+async function qualifiedLeaders(l: League, def: LeaderDef, teams: Team[]): Promise<any[]> {
+  const { stat, perGame: needed } = def.minimum!;
+  const { y, data } = await coreLeaderData(l, l.group ? 100 : 50);
+  const candidates: any[] = ((data?.categories ?? []).find((c: any) => c.name === def.name)?.leaders ?? []).filter(
+    (x: any) => athleteId(x) && teamIn(teams, x),
+  );
+  const found: any[] = [];
+  for (let i = 0; i < candidates.length && found.length < LEADERS_PER_LIST; i += 6) {
+    const batch = candidates.slice(i, i + 6);
+    const enough = await Promise.all(batch.map(async (x) => (await perGame(l, y, athleteId(x), stat)) >= needed));
+    found.push(...batch.filter((_, j) => enough[j]));
+  }
+  return withNames(l, y, teams, found.slice(0, LEADERS_PER_LIST));
+}
+
 export async function leaders(l: League, teams: Team[]): Promise<LeaderList[]> {
-  const [cats, ranked] = await Promise.all([
+  const [cats, ranked, ...qualified] = await Promise.all([
     getJson(`https://site.web.api.espn.com/apis/site/v3/sports/${l.sport}/${l.key}/leaders?seasontype=2&limit=${LEADERS_PER_LIST}`)
       .then((data): any[] => data?.leaders?.categories ?? [])
       .catch(() => coreLeaders(l, teams)),
     polls(l),
+    // Without its minimum such a list would be wrong, so it is left out if this fails.
+    ...l.leaders.map((def) =>
+      def.minimum
+        ? qualifiedLeaders(l, def, teams).catch((err) => {
+            console.error(`[Sports Desk] ${l.name}: ${def.title} failed:`, err);
+            return [];
+          })
+        : undefined,
+    ),
   ]);
   const stats: LeaderList[] = l.leaders
-    .map(({ name, title, format }) => ({
+    .map(({ name, title, format }, i) => ({
       title,
-      rows: (cats.find((c) => c.name === name)?.leaders ?? []).map((x: any) => ({
+      rows: ((qualified[i] as any[] | undefined) ?? cats.find((c) => c.name === name)?.leaders ?? []).map((x: any) => ({
         player: x.athlete?.shortName ?? x.athlete?.displayName ?? "?",
         abbr: renamed(l, x.team?.abbreviation),
         value: format ? format(x) : x.displayValue ?? String(x.value ?? ""),
@@ -545,4 +624,44 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
     columns: columns.map((c) => c.title),
     byTeam: Object.fromEntries(teams.map((t) => [t.abbr, columns.map((c) => cell(t.abbr, c))])),
   };
+}
+
+// ---------- standings ----------
+
+// By division, best first. ESPN lists a division's teams in no order, but numbers every team
+// by its place in the conference, after the tiebreakers, which also puts a division in order.
+export async function standingsTable(l: League, teams: Team[]): Promise<Omit<Standings, "updatedText">> {
+  const table = await standings(l);
+  const clinched = l.odds.clinched;
+  const divisions: StandingGroup[] = [];
+  for (const conference of table?.children ?? []) {
+    for (const division of conference.children ?? []) {
+      const rows = (division.standings?.entries ?? []).map((e: any): StandingRow => {
+        const stat = (name: string) => e.stats?.find((s: any) => s.name === name || s.type === name);
+        const text = (name: string) => String(stat(name)?.displayValue ?? "");
+        const mark = text("clincher");
+        const ties = Number(stat("ties")?.value ?? 0);
+        return {
+          abbr: teams.find((t) => t.id === String(e.team?.id))?.abbr ?? renamed(l, e.team?.abbreviation),
+          seed: Number(stat("playoffSeed")?.value) || 0,
+          record: `${text("wins") || 0}-${text("losses") || 0}${ties ? `-${ties}` : ""}`,
+          pct: text("winPercent"),
+          gb: text("gamesBehind") || "-",
+          div: text("vsdiv") || text("divisionRecord"),
+          conf: text("vsconf"),
+          diff: text("pointDifferential"),
+          streak: text("streak"),
+          clinched:
+            mark === "*" ? "bye"
+            : clinched?.division.test(mark) ? "division"
+            : clinched?.playoffs.test(mark) ? "playoffs"
+            : clinched?.out.test(mark) ? "out"
+            : "",
+        };
+      });
+      rows.sort((a: StandingRow, b: StandingRow) => (a.seed || 99) - (b.seed || 99));
+      if (rows.length) divisions.push({ name: String(division.name), conference: String(conference.abbreviation ?? conference.name), rows });
+    }
+  }
+  return { divisions, playoffSpots: l.standings?.playoffSpots ?? 0 };
 }

@@ -41,3 +41,21 @@ button:active {
     opacity: 0;
   }
 }
+
+/* On the full screen, the next team comes in from the side it was swiped or turned to. */
+.slide-next {
+  animation: slide-next 0.25s ease-out;
+}
+.slide-back {
+  animation: slide-back 0.25s ease-out;
+}
+@keyframes slide-next {
+  from {
+    transform: translateX(70px);
+  }
+}
+@keyframes slide-back {
+  from {
+    transform: translateX(-70px);
+  }
+}

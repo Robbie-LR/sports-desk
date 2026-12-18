@@ -12,7 +12,7 @@ import { Feed } from "./feed";
 import type { League } from "./league";
 import { LEAGUES } from "./leagues";
 import { readSaved } from "./saved";
-import { publishSettings, readSettings } from "./settings";
+import { pollRates, publishSettings, readSettings } from "./settings";
 
 const RETRY_MS = 2_000; // while DeskThing is too busy to answer
 
@@ -23,7 +23,10 @@ let picks: Record<string, string[]> = {}; // team abbreviations by league
 let picksReady = false;
 
 const feeds = new Map(
-  LEAGUES.map((l): [string, Feed] => [l.key, new Feed(l, () => picks[l.key] ?? [], () => (open === ALL || open === l.key) && sendState())]),
+  LEAGUES.map((l): [string, Feed] => [
+    l.key,
+    new Feed(l, () => picks[l.key] ?? [], () => (open === ALL || open === l.key) && sendState(), () => pollRates(settings)),
+  ]),
 );
 let open = settings.firstLeague; // a league's key, or ALL
 let switched = false; // true once something else was chosen on the Car Thing
@@ -37,7 +40,7 @@ const startFeeds = () => openFeeds().forEach((f) => f.start(open === ALL));
 const info = (l: League): LeagueInfo => ({ key: l.key, name: l.name, short: l.short ?? l.name, logo: leagueLogo(l), national: !!l.group, ...l.schedule.words });
 
 function sendState() {
-  const common = { session, leagues: [allInfo, ...LEAGUES.map(info)], scroll: settings.scroll, favoritesReady: picksReady };
+  const common = { session, leagues: [allInfo, ...LEAGUES.map(info)], scroll: settings.scroll, cardColors: settings.cardColors, favoritesReady: picksReady };
   const feed = feeds.get(open);
   const state: DeskState | AllState = feed
     ? { ...feed.state, ...common, league: info(feed.league), favorites: picks[open] ?? [] }
@@ -116,7 +119,9 @@ function applySettings(saved: unknown) {
   const before = settings;
   settings = readSettings(saved);
   if (settings.firstLeague !== before.firstLeague && !switched) openLeague(settings.firstLeague);
-  else if (settings.scroll !== before.scroll) sendState();
+  else if (settings.scroll !== before.scroll || settings.cardColors !== before.cardColors) sendState();
+  // Start over with the new wait. Feeds that aren't running ignore this.
+  if (settings.liveEvery !== before.liveEvery || settings.idleEvery !== before.idleEvery) feeds.forEach((f) => f.refreshNow());
 }
 
 // ---------- lifecycle ----------

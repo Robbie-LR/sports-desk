@@ -41,6 +41,7 @@ export type GameSide = {
   rank?: number; // only in college: the place in the top 25, or in basketball's national tournament the seed
   score: string;
   record: string; // e.g. "8-4"
+  starter?: { id: string; confirmed: boolean }; // hockey: the goalie ESPN expects to start
 };
 
 export type GameState = "pre" | "in" | "post";
@@ -58,6 +59,8 @@ export type StatLine = {
   label: string; // e.g. "Passing yards" or "Season passing yards"
   away: SideStat;
   home: SideStat;
+  better?: "higher" | "lower"; // which number gets the longer bar; no bar without
+  extra?: boolean; // only on the full screen: a team number, without a top player
 };
 
 // The betting line before the game. It stays the same once the game starts.
@@ -81,6 +84,7 @@ export type Game = {
   home: GameSide;
   away: GameSide;
   situation: string; // live games only, e.g. "3rd & 7 at PIT 30"
+  possession?: "home" | "away"; // football, during play: the team with the ball
   tv: string; // e.g. "ESPN"
   stats: StatLine[]; // only for the favorites' games
   odds?: Odds;
@@ -130,6 +134,29 @@ export type SeasonOdds = {
   byTeam: Record<string, string[]>; // each team's odds in those columns, or "Won", "In", "Out", "-"
 };
 
+// One team's line in the standings.
+export type StandingRow = {
+  abbr: string;
+  seed: number; // its place in the conference: the top ones make the playoffs. 0 if unknown
+  record: string; // e.g. "10-3", or with ties "10-3-1"
+  pct: string; // win percentage, e.g. ".769"
+  gb: string; // games behind the division leader, "-" for the leader
+  div: string; // record against its division, e.g. "3-1"
+  conf: string; // against its conference
+  diff: string; // points scored minus allowed, e.g. "+79"
+  streak: string; // e.g. "W2"
+  clinched: "bye" | "division" | "playoffs" | "out" | ""; // what it has already won or lost
+};
+
+// A division, best team first.
+export type StandingGroup = { name: string; conference: string; rows: StandingRow[] };
+
+export type Standings = {
+  divisions: StandingGroup[]; // a conference's one after the other
+  playoffSpots: number; // per conference
+  updatedText: string;
+};
+
 // Everything about one league.
 export type LeagueState = {
   periods: Period[]; // the weeks or days that can be picked
@@ -145,17 +172,22 @@ export type LeagueState = {
   byes: string[]; // abbreviations of the teams on bye
   leaders: LeaderList[];
   seasonOdds?: SeasonOdds; // missing until it has loaded
+  standings?: Standings; // only in leagues that show them (the NFL), once loaded
   error?: string;
 };
 
 // How far the dial moves in lists. See useHardware.ts.
 export type ScrollSpeed = "slow" | "normal" | "fast" | "faster";
 
+// How the two teams' colors meet at the top of the game card: on a slanted line, or blended.
+export type CardColors = "line" | "blend";
+
 export type DeskState = LeagueState & {
   session: number; // when this copy of the PC side started; the newest one wins
   league: LeagueInfo; // the league all of this is about
   leagues: LeagueInfo[]; // all that can be opened, with All my teams as the first
   scroll: ScrollSpeed;
+  cardColors: CardColors;
   favorites: string[]; // team abbreviations
   favoritesReady: boolean; // false until the saved picks have loaded, so "not loaded
   // yet" is never mistaken for "no teams picked"
@@ -170,10 +202,13 @@ export type AllState = {
   league: LeagueInfo; // its entry in the list of leagues
   leagues: LeagueInfo[];
   scroll: ScrollSpeed;
+  cardColors: CardColors;
   favoritesReady: boolean;
   picked: Record<string, number>; // how many teams are picked, by league
   mine: MyGame[]; // live games first, then the ones closest to now
   teams: Record<string, Team[]>; // the teams in those games, by league: DET is a team in several
+  places: Record<string, Record<string, string>>; // by league and team, its place in its division, e.g. "2nd"
+  standingsIn: string[]; // the leagues whose standings can be opened
   updatedText: string;
   loading: boolean; // some league has nothing to show yet
   error?: string;

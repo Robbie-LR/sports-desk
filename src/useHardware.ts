@@ -7,8 +7,9 @@
 //   - DeskThing.overrideKeys() stops DeskThing's own default handling for a key,
 //     so pressing a top button doesn't also switch apps.
 //
-// The key codes below (Digit1-4, Enter, Escape) follow DeskThing's Car Thing
-// mapping. Arrow keys also work so the app can be tested in a desktop browser.
+// The key codes below (Digit1-4, Enter, Escape, and KeyM for the button above the dial)
+// follow DeskThing's Car Thing mapping. Arrow keys also work so the app can be tested in a
+// desktop browser.
 import { useEffect, useRef } from "react";
 import { DeskThing } from "@deskthing/client";
 import type { ScrollSpeed } from "../shared/types";
@@ -18,12 +19,14 @@ export type HwAction =
   // list, with the sign of `dir`. Screens that flip between pages use `dir`, to never skip one.
   | { kind: "select" } // dial press
   | { kind: "back" } // back button
-  | { kind: "preset"; n: 1 | 2 | 3 | 4; long: boolean }; // top buttons
+  | { kind: "preset"; n: 1 | 2 | 3 | 4; long: boolean } // top buttons
+  | { kind: "m" }; // the button above the dial, pressed briefly
 
 const FOCUS_EVERY_MS = 500;
 const LONG_PRESS_MS = 500;
 const WHEEL_STEP_GAP_MS = 70; // ignore extra wheel events from one detent
 const ALWAYS_OVERRIDE = ["Digit1", "Digit2", "Digit3", "Digit4", "Enter", "wheel"];
+const PRESS_LONG = 11; // DeskThing's EventMode.PressLong
 
 // The scroll speed setting. The bigger steps only count while turning quickly: a single
 // click always moves one row, so every row can still be reached.
@@ -33,7 +36,9 @@ const SLOW_PAUSE_MS = 1_000; // on slow, how long the first of two clicks counts
 
 const buttonNumber = (code: string) => Number(code.slice(-1)) as 1 | 2 | 3 | 4; // "Digit4" is 4
 
-export function useHardware(onAction: (a: HwAction) => void, overrideBack: boolean, speed: ScrollSpeed) {
+// `mButton`: take the button above the dial too. Held, it still does what DeskThing has set for
+// it (normally its settings); only a short press is the app's.
+export function useHardware(onAction: (a: HwAction) => void, overrideBack: boolean, speed: ScrollSpeed, mButton = false) {
   const handler = useRef(onAction);
   handler.current = onAction;
   const scroll = useRef(speed);
@@ -57,6 +62,14 @@ export function useHardware(onAction: (a: HwAction) => void, overrideBack: boole
     DeskThing.overrideKeys(ALWAYS_OVERRIDE);
     return () => DeskThing.restoreKeys(ALWAYS_OVERRIDE);
   }, []);
+
+  const ownM = useRef(mButton);
+  ownM.current = mButton;
+  useEffect(() => {
+    if (!mButton) return;
+    DeskThing.overrideKeys(["KeyM"]);
+    return () => DeskThing.restoreKeys(["KeyM"]);
+  }, [mButton]);
 
   // Back is only ours when we're off the home screen. On home, DeskThing's
   // default back behavior (leaving the app) still works.
@@ -115,6 +128,14 @@ export function useHardware(onAction: (a: HwAction) => void, overrideBack: boole
         case "Digit4":
           preset(e.code);
           break;
+        case "KeyM":
+          if (!ownM.current) break;
+          clearTimeout(held[e.code]);
+          held[e.code] = setTimeout(() => {
+            delete held[e.code];
+            void DeskThing.triggerKey({ id: "KeyM", mode: PRESS_LONG } as any);
+          }, LONG_PRESS_MS);
+          break;
       }
     };
 
@@ -132,7 +153,8 @@ export function useHardware(onAction: (a: HwAction) => void, overrideBack: boole
       if (held[e.code] === undefined) return;
       clearTimeout(held[e.code]);
       delete held[e.code];
-      handler.current({ kind: "preset", n: buttonNumber(e.code), long: false });
+      if (e.code === "KeyM") handler.current({ kind: "m" });
+      else handler.current({ kind: "preset", n: buttonNumber(e.code), long: false });
     };
 
     const opts = { capture: true, passive: false } as const;

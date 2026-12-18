@@ -9,6 +9,11 @@ const pitchers = (tables: any[]) => rowsOf(tables, ["pitching"]);
 const average = (n: number) => n.toFixed(3).replace(/^0/, "");
 const twoDecimals = (n: number) => n.toFixed(2);
 const both = (text: string) => ({ text, long: text });
+// A season total per game, from the team's season numbers.
+const perGame = (totals: Map<string, string>, name: string) => {
+  const [n, games] = [name, `${name.split(".")[0]}.teamGamesPlayed`].map((x) => Number(totals.get(x)));
+  return games > 0 && isFinite(n) ? twoDecimals(n / games) : "";
+};
 
 // A probable starter's number for the season, e.g. "ERA".
 const starterStat = (starter: any, name: string) =>
@@ -57,6 +62,7 @@ export const mlb: League = {
   stats: [
     {
       label: "Hits",
+      better: "higher",
       total: (totals) => totals.get("batting.hits") ?? "",
       top: (tables) => {
         const p = most(batters(tables), (x) => x.num("H") + x.num("HR") / 10 + x.num("RBI") / 1000); // as many hits: home runs first
@@ -67,6 +73,7 @@ export const mlb: League = {
       // What a baseball game is announced with. Once neither is known, such as days ahead, the teams'.
       season: {
         label: "Starting pitcher ERA",
+        better: "lower",
         total: (_, starters) => starterStat(starters[0], "ERA"),
         top: ([starter]) => {
           if (!starter?.athlete) return undefined;
@@ -79,11 +86,12 @@ export const mlb: League = {
           };
         },
       },
-      noStarters: { label: "Team ERA", total: "pitching.ERA", leader: "ERA" },
+      noStarters: { label: "Team ERA", better: "lower", total: "pitching.ERA", leader: "ERA" },
       seasonPlayer: (value) => both(value && twoDecimals(Number(value))),
     },
     {
       label: "Home runs",
+      better: "higher",
       total: (totals) => totals.get("batting.homeRuns") ?? "",
       // Who hit them, or with none the one who brought in the most runs.
       top: (tables) => {
@@ -102,6 +110,7 @@ export const mlb: League = {
     },
     {
       label: "Strikeouts",
+      better: "higher",
       total: (totals) => totals.get("pitching.strikeouts") ?? "",
       // The pitcher who went the longest, usually the starter. "6.2" innings is six and two thirds.
       top: (tables) => {
@@ -112,6 +121,21 @@ export const mlb: League = {
       },
       season: { label: "Batting average", total: "batting.avg", leader: "avg" },
       seasonPlayer: (value) => both(value && average(Number(value))),
+    },
+    // Only on the full screen.
+    {
+      label: "Walks",
+      extra: true,
+      better: "higher",
+      total: (totals) => totals.get("batting.walks") ?? "",
+      season: { label: "Walks per game", total: (totals) => perGame(totals, "batting.walks") },
+    },
+    {
+      label: "Errors",
+      extra: true,
+      better: "lower",
+      total: (totals) => totals.get("fielding.errors") ?? "",
+      season: { label: "Errors per game", total: (totals) => perGame(totals, "fielding.errors") },
     },
   ],
   // ESPN's text has the whole season ("179-567, 42 HR, ..."), so the number itself is used.

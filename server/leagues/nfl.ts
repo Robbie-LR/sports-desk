@@ -17,6 +17,7 @@ const playerText = (value: string, season: boolean) => {
 
 const yards = (kind: string, teamStat: string, leader: string, total?: StatDef["total"]): StatDef => ({
   label: `${kind} yards`,
+  better: "higher",
   total: total ?? ((totals) => totals.get(teamStat) ?? ""),
   leader,
   player: (value) => playerText(value, false),
@@ -35,6 +36,28 @@ export const footballStats: StatDef[] = [
     const table = players.find((s) => s.name === "receiving");
     return table?.totals?.[table.labels?.indexOf("YDS")] ?? "";
   }),
+  // Only on the full screen.
+  {
+    label: "Third downs",
+    extra: true,
+    better: "higher",
+    total: (totals) => (totals.get("thirdDownEff") ?? "").replace("-", "/"), // "4-13"
+    season: { label: "Third down %", total: (totals) => (totals.get("thirdDownConvPct") ? `${Number(totals.get("thirdDownConvPct")).toFixed(1)}%` : "") },
+  },
+  {
+    label: "Turnovers",
+    extra: true,
+    better: "lower",
+    total: (totals) => totals.get("turnovers") ?? "",
+    season: {
+      label: "Turnover margin",
+      better: "higher",
+      total: (totals) => {
+        const n = Number(totals.get("turnOverDifferential"));
+        return totals.has("turnOverDifferential") && isFinite(n) ? (n > 0 ? `+${n}` : String(n)) : "";
+      },
+    },
+  },
 ];
 
 export const nfl: League = {
@@ -54,7 +77,8 @@ export const nfl: League = {
     { name: "kickoffYards", title: "Kickoff yards" },
     { name: "interceptions", title: "Interceptions" },
     { name: "passingTouchdowns", title: "Passing TDs" },
-    { name: "quarterbackRating", title: "QB rating" },
+    // The NFL's minimum: 14 passes per team game.
+    { name: "quarterbackRating", title: "QB rating", format: ({ value }) => value.toFixed(1), minimum: { stat: "passing.passingAttempts", perGame: 14 } },
     { name: "rushingTouchdowns", title: "Rushing TDs" },
     { name: "receptions", title: "Receptions" },
     { name: "receivingTouchdowns", title: "Receiving TDs" },
@@ -89,4 +113,5 @@ export const nfl: League = {
     // z or * = won the division, x or y = in the playoffs, e = out of them.
     clinched: { division: /[z*]/, playoffs: /[xy]/, out: /^e$/ },
   },
+  standings: { playoffSpots: 7 },
 };
