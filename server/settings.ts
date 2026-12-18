@@ -17,11 +17,13 @@ export type Settings = {
   alertGames: AlertGames;
   alertCollege: AlertGames;
   alertMoments: AlertKind[];
+  alertNhl: AlertGames;
+  alertNhlMoments: AlertKind[];
   alertStyle: AlertStyle;
   alertSeconds: string;
 };
 
-type Single = Exclude<keyof Settings, "alertMoments">;
+type Single = Exclude<keyof Settings, "alertMoments" | "alertNhlMoments">;
 
 // How often ESPN is asked for the scores, in milliseconds.
 export const pollRates = (s: Settings) => ({ live: Number(s.liveEvery) * 1000, idle: Number(s.idleEvery) * 60_000 });
@@ -121,6 +123,19 @@ const FORM = {
       { label: "Off", value: "off" },
     ],
   },
+  alertNhl: {
+    id: "alertNhl",
+    version: "1",
+    type: SETTING_TYPES.SELECT,
+    label: "NHL alerts",
+    description: "Goals, power plays and the end of each period, with the look and length chosen above.",
+    value: "mine",
+    options: [
+      { label: "For my NHL teams' games", value: "mine" },
+      { label: "For every NHL game", value: "all" },
+      { label: "Off", value: "off" },
+    ],
+  },
   alertStyle: {
     id: "alertStyle",
     version: "1",
@@ -168,13 +183,30 @@ const MOMENTS = {
   ],
 };
 
+const NHL_MOMENTS = {
+  id: "alertNhlMoments",
+  version: "1",
+  type: SETTING_TYPES.MULTISELECT,
+  label: "What to alert on in the NHL",
+  description: "The moments that get an alert in hockey.",
+  value: ["score", "quarter"] as AlertKind[],
+  options: [
+    { label: "Goals", value: "score" },
+    { label: "Power plays", value: "powerplay" },
+    { label: "End of each period and the final score", value: "quarter" },
+  ],
+};
+
+// Ticked boxes in the form's order; unticking all of them is allowed: no alerts.
+const ticked = (list: { value: AlertKind[]; options: { value: string }[] }, picked: unknown) =>
+  Array.isArray(picked) ? list.options.map((o) => o.value as AlertKind).filter((k) => picked.includes(k)) : list.value;
+
 // The values in what DeskThing saved or reported, with the defaults for anything missing.
 export function readSettings(saved: any): Settings {
   const value = (key: Single) => {
     const v = saved?.[key]?.value;
     return FORM[key].options.some((o) => o.value === v) ? v : FORM[key].value;
   };
-  const picked = saved?.alertMoments?.value;
   return {
     firstLeague: value("firstLeague"),
     scroll: value("scroll"),
@@ -185,8 +217,9 @@ export function readSettings(saved: any): Settings {
     alertCollege: value("alertCollege"),
     alertStyle: value("alertStyle"),
     alertSeconds: value("alertSeconds"),
-    // Unticking all of them is allowed: no alerts.
-    alertMoments: Array.isArray(picked) ? MOMENTS.options.map((o) => o.value as AlertKind).filter((k) => picked.includes(k)) : MOMENTS.value,
+    alertMoments: ticked(MOMENTS, saved?.alertMoments?.value),
+    alertNhl: value("alertNhl"),
+    alertNhlMoments: ticked(NHL_MOMENTS, saved?.alertNhlMoments?.value),
   };
 }
 
@@ -196,6 +229,7 @@ export function publishSettings(now: Settings) {
   for (const [key, s] of Object.entries(FORM)) {
     form[key] = { ...s, value: now[key as Single] };
     if (key === "alertCollege") form.alertMoments = { ...MOMENTS, value: now.alertMoments }; // listed under it
+    if (key === "alertNhl") form.alertNhlMoments = { ...NHL_MOMENTS, value: now.alertNhlMoments };
   }
   void DeskThing.initSettings(form as unknown as AppSettings);
 }

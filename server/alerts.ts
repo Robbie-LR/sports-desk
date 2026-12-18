@@ -1,6 +1,7 @@
-// NFL and college football alerts: a score, a turnover, a fumble or the end of a quarter, sent
-// to the Car Thing as it happens. One of these per league keeps its own watch on the live games,
-// apart from the feeds, so alerts come whatever league or screen is open. ESPN writes college
+// NFL, college football and NHL alerts: a score, a turnover, a fumble, a power play or the end
+// of a quarter or period, sent to the Car Thing as it happens. One of these per league keeps
+// its own watch on the live games, apart from the feeds, so alerts come whatever league or
+// screen is open. ESPN writes college
 // plays a little differently ("#6 D.Alston", "recovered by TULSA"); judge() reads both.
 //
 // ESPN numbers every play of a game. Each poll asks how many there are, reads only the new ones,
@@ -25,7 +26,8 @@ const NAME = String.raw`[A-Z][a-z]{0,2}\.[A-Z][A-Za-z'\-]*\.?(?: [A-Z][a-z][A-Za
 // College plays put the jersey number first: "#6 D.Alston".
 const NUM = String.raw`(?:#\d+ )?`;
 // "Jason Wright" or "T. Woodgett" to "J.Wright"; "MJ Stroud" stays as it is.
-const initial = (name: string) => name.trim().replace(/^([A-Z])[a-z]*\.?\s+(?=[A-Z][a-z])/, "$1.");
+// Also "Jean-Gabriel Pageau", "K'Andre Miller", "Charle-Edouard D'Astous"; "T.J. Hughes" stays too.
+const initial = (name: string) => name.trim().replace(/^([A-Z])(?:[a-z'’][\w'’]*)?(?:-[A-Z][\w'’]*)?\.?\s+(?=[A-Z])/, "$1.");
 const yds = (n: string) => `${n} ${n === "1" || n === "-1" ? "yd" : "yds"}`;
 const first = (text: string, re: RegExp) => text.match(re)?.[1] ?? "";
 
@@ -196,6 +198,124 @@ export function judge(play: espn.Play, game: Pick<Game, "away" | "home">, teams:
   return undefined;
 }
 
+// ---------- hockey ----------
+
+// ESPN's hockey clock counts up from 0:00; TV shows what is left. Overtime just says "OT".
+const hockeyClock = (play: espn.Play) => {
+  if (play.period > 3) return play.period === 4 ? "OT" : `${play.period - 3}OT`;
+  const m = play.clock.match(/^(\d+):(\d\d)$/);
+  const left = m ? 20 * 60 - Number(m[1]) * 60 - Number(m[2]) : NaN;
+  const when = ordinal(play.period);
+  return left >= 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} · ${when}` : when;
+};
+const hockeyPeriod = (period: number) => (period <= 3 ? `the ${ordinal(period)}` : period === 4 ? "OT" : `${period - 3}OT`);
+
+// Not a power play: fights and misconducts don't leave a team short, and a penalty shot is
+// taken instead of one ("PS-Hooking on breakaway").
+const NO_POWER_PLAY = /Fighting|Misconduct|Penalty Shot/i;
+const givesPowerPlay = (p: espn.Play) => p.penalty && !NO_POWER_PLAY.test(p.type) && !/\bPS-/.test(p.text);
+
+// A shootout is period 5 with the clock stopped at 0:00 (a playoff 2nd overtime runs its clock).
+// ESPN's scores on its plays count shootout goals, so they don't change the game's score here.
+export const inShootout = (p: espn.Play) => p.period >= 5 && p.clock === "0:00" && !/^Period Start/i.test(p.type);
+const isShootoutFinal = (p: espn.Play) => inShootout(p) && /^Game End|^End of Game/i.test(p.type);
+
+// The final score of a game decided in a shootout, as ESPN shows it: the tie plus one for the
+// team that won the shootout. `play` is the game's end, with the shootout goals as its scores.
+export const shootoutFinal = (play: espn.Play, tied: Before): Before =>
+  play.away > play.home ? { away: tied.away + 1, home: tied.home } : { away: tied.away, home: tied.home + 1 };
+const lastName = (name: string) => name.replace(/\s*\(\d+\)\s*$/, "").trim().split(/\s+/).slice(1).join(" ") || name.trim();
+
+// "Matvei Michkov Goal (16) Wrist Shot, assists: Noah Cates (8), Michael Bunting (4)" to
+// "M.Michkov (16), from Cates, Bunting".
+export function goalDetail(text: string): string {
+  const m = text.match(/^(.+?) Goal \((\d+)\)/);
+  if (!m) return plain(text);
+  const assists = (text.match(/assists?: (.+)$/i)?.[1] ?? "")
+    .split(",")
+    .map(lastName)
+    .filter((n) => n && !/^none$/i.test(n));
+  return `${initial(m[1])} (${m[2]}), ${assists.length ? `from ${assists.join(", ")}` : "unassisted"}`;
+}
+
+// "Porter Martone Slashing against Dylan Garand served by Michael Bunting" to "P.Martone, slashing".
+export function penaltyDetail(type: string, text: string): string {
+  const what =
+    type
+      .toLowerCase()
+      .split(" - ")[0]
+      .replace(/^high sticking$/, "high-sticking")
+      .replace(/^delaying game$/, "delay of game") +
+(/double minor/i.test(text) ? ", double minor" : /major/i.test(text) ? ", major" : "");
+  // The name ends where the first word of the penalty starts: "Interference - Goalkeeper" is
+  // written "Goalkeeper interference" as the type.
+  const lower = text.toLowerCase();
+  const at = Math.min(
+    ...type
+      .toLowerCase()
+      .split(/[\s-]+/)
+      .filter((w) => w.length > 3)
+      .map((w) => lower.indexOf(w))
+      .filter((i) => i >= 0),
+    Infinity,
+  );
+  const who = at > 0 && at < Infinity ? text.slice(0, at).trim() : "";
+  if (/too many men/i.test(type)) return "Too many men on the ice";
+  return who ? `${initial(who)}, ${what}` : what.charAt(0).toUpperCase() + what.slice(1);
+}
+
+// What a hockey play is worth an alert for, if anything. `sameTime` is the other new plays at
+// the same moment: penalties called together can cancel out, so the power play is judged on all
+// of them, once, at the first.
+export function judgeHockey(
+  play: espn.Play,
+  game: Pick<Game, "away" | "home">,
+  teams: Teams,
+  before: Before,
+  sameTime: espn.Play[],
+): Omit<Alert, "session" | "style" | "seconds" | "away" | "home"> | undefined {
+  const { text, type } = play;
+  const matchup = `${game.away.abbr} at ${game.home.abbr}`;
+  if (/^Game End|^End of Game/i.test(type)) {
+    const title = isShootoutFinal(play) ? "Final in a shootout" : play.period >= 4 ? "Final in OT" : "Final";
+    return { id: play.id, kinds: ["quarter"], big: false, title, detail: matchup, clock: "" };
+  }
+  if (inShootout(play)) return undefined; // the final says how it ended
+  if (/^Period End/i.test(type)) {
+    // After the 3rd or an overtime, a decided game ends with "Game End" right after: no alert here.
+    if (play.period >= 3 && play.away !== play.home) return undefined;
+    const title = play.period === 3 ? "End of regulation" : `End of ${hockeyPeriod(play.period)}`;
+    return { id: play.id, kinds: ["quarter"], big: false, title, detail: matchup, clock: "" };
+  }
+
+  const points = play.scoring ? play.away + play.home - before.away - before.home : 0;
+  if (points > 0) {
+    const scored = play.away > before.away ? teams.away : teams.home;
+    const title = /empty net/i.test(text)
+      ? "Empty-net goal"
+      : /power play/i.test(play.strength)
+        ? "Power-play goal"
+        : /shorthanded/i.test(play.strength)
+          ? "Shorthanded goal"
+          : "Goal";
+    return { id: play.id, kinds: ["score"], big: true, title, detail: goalDetail(text), team: scored, clock: hockeyClock(play) };
+  }
+
+  if (givesPowerPlay(play)) {
+    const calls = [play, ...sameTime].filter(givesPowerPlay);
+    if (calls.some((p) => p.index < play.index)) return undefined; // judged at the first one
+    const by = (id: string) => calls.filter((p) => p.offense === id).length;
+    const [away, home] = [teams.away, teams.home];
+    if (!away || !home) return undefined;
+    const short = by(away.id) - by(home.id);
+    if (short === 0) return undefined; // matching penalties: still even
+    const up = short > 0 ? home : away;
+    const first = calls.find((p) => p.offense !== up.id) ?? play;
+    return { id: play.id, kinds: ["powerplay"], big: false, title: `${up.short} power play`, detail: penaltyDetail(first.type, first.text), team: up, clock: hockeyClock(play) };
+  }
+  return undefined;
+}
+
 // ---------- watching the games ----------
 
 type Watch = { count: number; seen: Set<string>; away: number; home: number; ended: boolean };
@@ -212,6 +332,7 @@ export class Alerts {
     private league: League,
     private favorites: () => string[],
     private games: () => AlertGames, // which games of this league
+    private moments: () => AlertKind[], // which moments of them
     private settings: () => Settings,
     private session: () => number,
     private liveMs: () => number,
@@ -252,7 +373,7 @@ export class Alerts {
   private async poll(id: number): Promise<number> {
     const s = this.settings();
     const which = this.games();
-    if (which === "off" || !s.alertMoments.length) {
+    if (which === "off" || !this.moments().length) {
       this.watches.clear(); // turned on again later, they start fresh
       return IDLE_MAX_MS;
     }
@@ -298,14 +419,27 @@ export class Alerts {
     w.count = count; // also when plays were taken away, after a review
     const byAbbr = (abbr: string) => this.teams.find((t) => t.abbr === abbr);
     const teams = { away: byAbbr(g.away.abbr), home: byAbbr(g.home.abbr), byId: (id: string) => this.teams.find((t) => t.id === id) };
-    for (const p of plays.sort((a, b) => a.index - b.index)) {
-      if (w.seen.has(p.id)) continue;
+    const fresh = plays.sort((a, b) => a.index - b.index).filter((p) => !w.seen.has(p.id));
+    const moments = this.moments();
+    const hockey = this.league.sport === "hockey";
+    let wait: number | undefined; // the first penalty held back for the next poll
+    for (const p of fresh) {
+      // Hockey: penalties called at one stoppage come one by one. Until a play after the
+      // stoppage is in, more may follow, so they wait for the next poll, unseen.
+      if (hockey && p.penalty && !fresh.some((q) => q.index > p.index && (q.period !== p.period || q.clock !== p.clock))) {
+        wait ??= p.index;
+        continue;
+      }
       w.seen.add(p.id);
       const before = { away: w.away, home: w.home };
-      if (scores(p)) [w.away, w.home] = [p.away, p.home];
+      if (scores(p) && !(hockey && inShootout(p))) [w.away, w.home] = [p.away, p.home];
       if (/^End of Game/i.test(p.type)) w.ended = true;
-      const found = judge(p, g, teams, before);
-      if (!found || !found.kinds.some((k) => s.alertMoments.includes(k))) continue;
+      if (hockey && inShootout(p) && /^End of Game|^Game End/i.test(p.type)) ({ away: w.away, home: w.home } = shootoutFinal(p, before));
+      const found =
+        hockey
+          ? judgeHockey(p, g, teams, before, fresh.filter((q) => q !== p && q.period === p.period && q.clock === p.clock))
+          : judge(p, g, teams, before);
+      if (!found || !found.kinds.some((k) => moments.includes(k))) continue;
       const side = (abbr: string, score: number): AlertSide => ({ abbr, score: String(score), team: byAbbr(abbr) });
       const alert: Alert = {
         ...found,
@@ -318,6 +452,7 @@ export class Alerts {
       console.log(`[Sports Desk] alert: ${alert.title}, ${g.away.abbr} @ ${g.home.abbr}`);
       DeskThing.send({ type: MSG.ALERT, payload: alert } as any);
     }
+    if (wait !== undefined) w.count = Math.min(w.count, wait); // read again from there next time
     if (g.state === "post") w.ended = true; // no "End of Game" play came: stop looking anyway
   }
 }

@@ -219,7 +219,8 @@ export type AllState = {
 };
 
 // A moment in a live game, shown over whatever is on the screen (NFL only for now).
-export type AlertKind = "score" | "turnover" | "fumble" | "quarter";
+// In hockey "score" is a goal, "quarter" a period's end, and "powerplay" a penalty that gives one.
+export type AlertKind = "score" | "turnover" | "fumble" | "quarter" | "powerplay";
 // banner: across the top; full: the whole screen; corner: a card bottom left; strip: along the
 // bottom; mixed: the whole screen for touchdowns and turnovers, a banner for the rest.
 export type AlertStyle = "banner" | "full" | "corner" | "strip" | "mixed";

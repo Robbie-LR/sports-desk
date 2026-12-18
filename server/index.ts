@@ -4,7 +4,7 @@
 // keeps the picked teams and settings, and sends everything to the Car Thing screen.
 import { DeskThing } from "@deskthing/server";
 import { DESKTHING_EVENTS } from "@deskthing/types";
-import { type AllState, type DeskState, type LeagueInfo, MSG } from "../shared/types";
+import { type AlertKind, type AllState, type DeskState, type LeagueInfo, MSG } from "../shared/types";
 import { ALL, allInfo, allTeams } from "./all";
 import { Alerts } from "./alerts";
 import { startLinking, stopLinking } from "./carthing";
@@ -29,10 +29,14 @@ const feeds = new Map(
     new Feed(l, () => picks[l.key] ?? [], () => (open === ALL || open === l.key) && sendState(), () => pollRates(settings)),
   ]),
 );
-// NFL and college football alerts, whatever is open. See alerts.ts.
-const watcher = (key: string, games: () => AlertGames) =>
-  new Alerts(LEAGUES.find((l) => l.key === key)!, () => picks[key] ?? [], games, () => settings, () => session, () => pollRates(settings).live);
-const alerts = [watcher("nfl", () => settings.alertGames), watcher("college-football", () => settings.alertCollege)];
+// NFL, college football and NHL alerts, whatever is open. See alerts.ts.
+const watcher = (key: string, games: () => AlertGames, moments: () => AlertKind[]) =>
+  new Alerts(LEAGUES.find((l) => l.key === key)!, () => picks[key] ?? [], games, moments, () => settings, () => session, () => pollRates(settings).live);
+const alerts = [
+  watcher("nfl", () => settings.alertGames, () => settings.alertMoments),
+  watcher("college-football", () => settings.alertCollege, () => settings.alertMoments),
+  watcher("nhl", () => settings.alertNhl, () => settings.alertNhlMoments),
+];
 
 let open = settings.firstLeague; // a league's key, or ALL
 let switched = false; // true once something else was chosen on the Car Thing
@@ -138,6 +142,8 @@ function applySettings(saved: unknown) {
   if (
     settings.alertGames !== before.alertGames ||
     settings.alertCollege !== before.alertCollege ||
+    settings.alertNhl !== before.alertNhl ||
+    settings.alertNhlMoments.join() !== before.alertNhlMoments.join() ||
     settings.alertMoments.join() !== before.alertMoments.join() ||
     settings.liveEvery !== before.liveEvery
   )

@@ -313,6 +313,8 @@ export type Play = {
   away: number; // the score after it
   home: number;
   scoring: boolean;
+  penalty: boolean; // hockey: a penalty call
+  strength: string; // hockey: "Even Strength", "Power Play", "Shorthanded"
 };
 
 const PLAYS_PER_PAGE = 25;
@@ -344,6 +346,8 @@ export async function plays(l: League, gameId: string, from: number | null): Pro
         away: Number(p.awayScore) || 0,
         home: Number(p.homeScore) || 0,
         scoring: !!p.scoringPlay,
+        penalty: !!p.isPenalty,
+        strength: String(p.strength?.text ?? ""),
       });
     });
   }
