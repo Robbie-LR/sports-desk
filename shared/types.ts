@@ -218,9 +218,11 @@ export type AllState = {
   error?: string;
 };
 
-// A moment in a live game, shown over whatever is on the screen (NFL only for now).
+// A moment in a live game, shown over whatever is on the screen (football, the NHL and the NBA).
 // In hockey "score" is a goal, "quarter" a period's end, and "powerplay" a penalty that gives one.
-export type AlertKind = "score" | "turnover" | "fumble" | "quarter" | "powerplay";
+// In basketball "run" is a 10-0 run, "lead" a go-ahead or tying basket in the last two minutes,
+// and "close" a game within 5 with two minutes left.
+export type AlertKind = "score" | "turnover" | "fumble" | "quarter" | "powerplay" | "run" | "lead" | "close";
 // banner: across the top; full: the whole screen; corner: a card bottom left; strip: along the
 // bottom; mixed: the whole screen for touchdowns and turnovers, a banner for the rest.
 export type AlertStyle = "banner" | "full" | "corner" | "strip" | "mixed";

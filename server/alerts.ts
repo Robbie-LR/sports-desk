@@ -316,9 +316,110 @@ export function judgeHockey(
   return undefined;
 }
 
+// ---------- basketball ----------
+
+// Every basket would be far too many alerts, so basketball alerts on what changes a game: runs,
+// the last two minutes of a close one, and the ends of quarters.
+export const RUN_POINTS = 10; // unanswered points that make a run
+const BLOWOUT_POINTS = 20; // no run alert for a team already this far ahead
+const LATE_SECONDS = 120; // "the last two minutes"
+const CLOSE_POINTS = 5; // a close game, then
+
+// What a game has had so far, which a single play can't tell.
+export type Hoops = { side: "away" | "home" | null; run: number; told: boolean; close: boolean };
+export const newHoops = (): Hoops => ({ side: null, run: 0, told: false, close: false });
+
+// ESPN's basketball clock counts down: "11:41", and "34.5" in the last minute.
+const secondsLeft = (clock: string) => {
+  const m = clock.match(/^(\d+):(\d\d)/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : Number(clock);
+};
+const hoopsClock = (play: espn.Play) => `${play.clock} · ${ordinal(play.period)}`;
+
+// "Jayson Tatum makes 26-foot three point jumper (Derrick White assists)" to
+// "J.Tatum 26-ft 3-pointer, from White".
+export function shotDetail(text: string): string {
+  const m = text.match(/^(.+?) makes (.+?)(?: \((.+?) assists\))?$/);
+  if (!m) return plain(text);
+  const feet = m[2].match(/(\d+)-foot/)?.[1];
+  const shot = /three point/i.test(m[2])
+    ? `${feet ? `${feet}-ft ` : ""}3-pointer`
+    : /free throw/i.test(m[2])
+      ? "free throw"
+      : /dunk/i.test(m[2])
+        ? "dunk"
+        : /layup|finger roll/i.test(m[2])
+          ? "layup"
+          : /hook/i.test(m[2])
+            ? "hook shot"
+            : /tip/i.test(m[2])
+              ? "tip-in"
+              : "jumper";
+  return `${initial(m[1])} ${shot}${m[3] ? `, from ${lastName(m[3])}` : ""}`;
+}
+
+// What a basketball play is worth an alert for, if anything; `hoops` is updated as it goes.
+// A play can be several things at once (a go-ahead three that makes it 10-0): the first of
+// them that `moments` wants is the alert.
+export function judgeBasketball(
+  play: espn.Play,
+  game: Pick<Game, "away" | "home">,
+  teams: Teams,
+  before: Before,
+  hoops: Hoops,
+  moments: AlertKind[] = ["lead", "run", "close", "quarter"],
+): Omit<Alert, "session" | "style" | "seconds" | "away" | "home"> | undefined {
+  const { type } = play;
+  const matchup = `${game.away.abbr} at ${game.home.abbr}`;
+  const found: Omit<Alert, "session" | "style" | "seconds" | "away" | "home">[] = [];
+  if (/^End (?:of )?Game|^Game End/i.test(type)) {
+    const title = play.period >= 5 ? `Final in ${ordinal(play.period)}` : "Final";
+    found.push({ id: play.id, kinds: ["quarter"], big: false, title, detail: matchup, clock: "" });
+  } else if (/^End Period|^End of Period/i.test(type)) {
+    const tied = play.away === play.home;
+    // After the 4th or an overtime, a decided game ends right after: the final says it.
+    const title =
+      play.period === 2 ? "Halftime" : play.period < 4 ? `End of the ${ordinal(play.period)}` : !tied ? "" : play.period === 4 ? "End of regulation" : `End of ${ordinal(play.period)}`;
+    if (title) found.push({ id: play.id, kinds: ["quarter"], big: false, title, detail: matchup, clock: "" });
+  }
+
+  const late = play.period >= 4 && /^\d/.test(play.clock) && secondsLeft(play.clock) <= LATE_SECONDS && !/^End/i.test(type);
+  const margin = play.away - play.home;
+  const points = play.scoring ? play.away + play.home - before.away - before.home : 0;
+  if (points > 0) {
+    const side = play.away > before.away ? "away" : "home";
+    const team = teams[side];
+    if (hoops.side === side) hoops.run += points;
+    else Object.assign(hoops, { side, run: points, told: false });
+    const was = before.away - before.home;
+    if (late && team) {
+      if (margin !== 0 && Math.sign(margin) !== Math.sign(was))
+        found.push({ id: play.id, kinds: ["lead"], big: true, title: `${team.short} take the lead`, detail: shotDetail(play.text), team, clock: hoopsClock(play) });
+      else if (margin === 0 && was !== 0)
+        found.push({ id: play.id, kinds: ["lead"], big: false, title: `${team.short} tie it`, detail: shotDetail(play.text), team, clock: hoopsClock(play) });
+    }
+    if (hoops.run >= RUN_POINTS && !hoops.told && team) {
+      hoops.told = true;
+      // Not in a blowout: a run that only makes a big lead bigger isn't news.
+      const ahead = side === "away" ? margin : -margin;
+      const an = /^(8|11|18)\b/.test(String(hoops.run)) ? "an" : "a";
+      if (ahead <= BLOWOUT_POINTS)
+        found.push({ id: play.id, kinds: ["run"], big: false, title: `${team.short} on ${an} ${hoops.run}-0 run`, detail: shotDetail(play.text), team, clock: hoopsClock(play) });
+    }
+  }
+  // Once a game: the first time it is within 5 with 2 minutes left in the 4th.
+  if (late && play.period === 4 && !hoops.close && Math.abs(margin) <= CLOSE_POINTS) {
+    hoops.close = true;
+    const lead = margin > 0 ? teams.away : margin < 0 ? teams.home : undefined;
+    const detail = `${lead ? `${lead.short} up ${Math.abs(margin)}` : "Tied"}, ${secondsLeft(play.clock) >= 60 ? `${play.clock} left` : "under a minute left"}`;
+    found.push({ id: play.id, kinds: ["close"], big: false, title: "Close game", detail, team: lead, clock: hoopsClock(play) });
+  }
+  return found.find((f) => f.kinds.some((k) => moments.includes(k)));
+}
+
 // ---------- watching the games ----------
 
-type Watch = { count: number; seen: Set<string>; away: number; home: number; ended: boolean };
+type Watch = { count: number; seen: Set<string>; away: number; home: number; ended: boolean; hoops: Hoops };
 
 export class Alerts {
   private running = false;
@@ -411,7 +512,17 @@ export class Alerts {
       const { count, plays } = await espn.plays(this.league, g.id, null);
       const newest = plays.sort((a, b) => a.index - b.index)[plays.length - 1];
       const score = newest ? { away: newest.away, home: newest.home } : { away: Number(g.away.score) || 0, home: Number(g.home.score) || 0 };
-      this.watches.set(g.id, { count, seen: new Set(plays.map((p) => p.id)), ...score, ended: g.state === "post" });
+      // Basketball: a run under way, or a close finish already told, carries on from here.
+      const hoops = newHoops();
+      if (this.league.sport === "basketball") {
+        const no = { away: undefined, home: undefined, byId: () => undefined };
+        let was = { away: 0, home: 0 };
+        for (const p of plays) {
+          judgeBasketball(p, g, no, was, hoops);
+          if (scores(p)) was = { away: p.away, home: p.home };
+        }
+      }
+      this.watches.set(g.id, { count, seen: new Set(plays.map((p) => p.id)), ...score, ended: g.state === "post", hoops });
       return;
     }
     // A few plays back too: ESPN sometimes slots a play in late, just before the newest ones.
@@ -433,11 +544,12 @@ export class Alerts {
       w.seen.add(p.id);
       const before = { away: w.away, home: w.home };
       if (scores(p) && !(hockey && inShootout(p))) [w.away, w.home] = [p.away, p.home];
-      if (/^End of Game/i.test(p.type)) w.ended = true;
+      if (/^End (?:of )?Game|^Game End/i.test(p.type)) w.ended = true;
       if (hockey && inShootout(p) && /^End of Game|^Game End/i.test(p.type)) ({ away: w.away, home: w.home } = shootoutFinal(p, before));
-      const found =
-        hockey
-          ? judgeHockey(p, g, teams, before, fresh.filter((q) => q !== p && q.period === p.period && q.clock === p.clock))
+      const found = hockey
+        ? judgeHockey(p, g, teams, before, fresh.filter((q) => q !== p && q.period === p.period && q.clock === p.clock))
+        : this.league.sport === "basketball"
+          ? judgeBasketball(p, g, teams, before, w.hoops, moments)
           : judge(p, g, teams, before);
       if (!found || !found.kinds.some((k) => moments.includes(k))) continue;
       const side = (abbr: string, score: number): AlertSide => ({ abbr, score: String(score), team: byAbbr(abbr) });

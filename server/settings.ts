@@ -19,11 +19,13 @@ export type Settings = {
   alertMoments: AlertKind[];
   alertNhl: AlertGames;
   alertNhlMoments: AlertKind[];
+  alertNba: AlertGames;
+  alertNbaMoments: AlertKind[];
   alertStyle: AlertStyle;
   alertSeconds: string;
 };
 
-type Single = Exclude<keyof Settings, "alertMoments" | "alertNhlMoments">;
+type Single = Exclude<keyof Settings, "alertMoments" | "alertNhlMoments" | "alertNbaMoments">;
 
 // How often ESPN is asked for the scores, in milliseconds.
 export const pollRates = (s: Settings) => ({ live: Number(s.liveEvery) * 1000, idle: Number(s.idleEvery) * 60_000 });
@@ -136,6 +138,19 @@ const FORM = {
       { label: "Off", value: "off" },
     ],
   },
+  alertNba: {
+    id: "alertNba",
+    version: "1",
+    type: SETTING_TYPES.SELECT,
+    label: "NBA alerts",
+    description: "Runs, close finishes and the end of each quarter, with the look and length chosen above.",
+    value: "mine",
+    options: [
+      { label: "For my NBA teams' games", value: "mine" },
+      { label: "For every NBA game", value: "all" },
+      { label: "Off", value: "off" },
+    ],
+  },
   alertStyle: {
     id: "alertStyle",
     version: "1",
@@ -197,6 +212,21 @@ const NHL_MOMENTS = {
   ],
 };
 
+const NBA_MOMENTS = {
+  id: "alertNbaMoments",
+  version: "1",
+  type: SETTING_TYPES.MULTISELECT,
+  label: "What to alert on in the NBA",
+  description: "The moments that get an alert in basketball.",
+  value: ["run", "close", "lead", "quarter"] as AlertKind[],
+  options: [
+    { label: "A 10-0 run", value: "run" },
+    { label: "A close game (within 5) with 2 minutes left", value: "close" },
+    { label: "Go-ahead and tying baskets in the last 2 minutes", value: "lead" },
+    { label: "End of each quarter and the final score", value: "quarter" },
+  ],
+};
+
 // Ticked boxes in the form's order; unticking all of them is allowed: no alerts.
 const ticked = (list: { value: AlertKind[]; options: { value: string }[] }, picked: unknown) =>
   Array.isArray(picked) ? list.options.map((o) => o.value as AlertKind).filter((k) => picked.includes(k)) : list.value;
@@ -220,6 +250,8 @@ export function readSettings(saved: any): Settings {
     alertMoments: ticked(MOMENTS, saved?.alertMoments?.value),
     alertNhl: value("alertNhl"),
     alertNhlMoments: ticked(NHL_MOMENTS, saved?.alertNhlMoments?.value),
+    alertNba: value("alertNba"),
+    alertNbaMoments: ticked(NBA_MOMENTS, saved?.alertNbaMoments?.value),
   };
 }
 
@@ -230,6 +262,7 @@ export function publishSettings(now: Settings) {
     form[key] = { ...s, value: now[key as Single] };
     if (key === "alertCollege") form.alertMoments = { ...MOMENTS, value: now.alertMoments }; // listed under it
     if (key === "alertNhl") form.alertNhlMoments = { ...NHL_MOMENTS, value: now.alertNhlMoments };
+    if (key === "alertNba") form.alertNbaMoments = { ...NBA_MOMENTS, value: now.alertNbaMoments };
   }
   void DeskThing.initSettings(form as unknown as AppSettings);
 }
