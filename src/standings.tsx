@@ -268,14 +268,15 @@ export const RaceTable: React.FC<{ standings: Standings; race: Race; teams: Map<
           const opp = rowOf(g.opp);
           return (
             <div key={g.day + g.opp} className="flex items-center border-b border-line" style={{ height: 76 }}>
-              <div className="w-[96px] shrink-0 text-[18px] leading-[22px] text-white/80">
+              {/* 320px across: the date, logo, team and record leave 74px for ">99%". */}
+              <div className="w-[84px] shrink-0 text-[17px] leading-[21px] text-white/80">
                 <div>{g.day}</div>
                 <div>{g.home ? "Home" : "Away"}</div>
               </div>
-              <TeamLogo team={teams.get(g.opp)} abbr={g.opp} size={40} />
-              <span className="ml-3 w-[70px] shrink-0 text-[25px] font-bold">{g.opp}</span>
-              <span className="w-[66px] shrink-0 text-[20px] text-white/90">{opp?.record ?? ""}</span>
-              <span className="flex-1 text-right text-[22px] font-bold">{chanceText(standings.chances?.[g.opp]?.playoffs)}</span>
+              <TeamLogo team={teams.get(g.opp)} abbr={g.opp} size={34} />
+              <span className="ml-2 w-[64px] shrink-0 text-[23px] font-bold whitespace-nowrap overflow-hidden">{g.opp}</span>
+              <span className="w-[58px] shrink-0 text-[19px] text-white/90 whitespace-nowrap">{opp?.record ?? ""}</span>
+              <span className="flex-1 min-w-0 text-right text-[22px] font-bold whitespace-nowrap">{chanceText(standings.chances?.[g.opp]?.playoffs)}</span>
             </div>
           );
         })}
@@ -288,7 +289,7 @@ const LEGENDS: Record<string, (s: Standings) => string> = {
   mlb: (s) => `Top ${s.playoffSpots} make the playoffs: 3 division winners, then 3 wild cards. Div: won the division. Bye: top 2.`,
   nfl: (s) =>
     s.chances
-      ? `Top ${s.playoffSpots} make the playoffs. %: ESPN's chance of making them. Div: won the division. Bye: first-round bye.`
+      ? `Top ${s.playoffSpots} make the playoffs. %: ESPN's chance to get in. Div: won the division. Bye: top seed.`
       : `Top ${s.playoffSpots} make the playoffs. Div: won the division. In: clinched a spot. Bye: first-round bye.`,
   nba: (s) => `Top ${s.playoffSpots} make the playoffs, ${s.playoffSpots + 1}-${s.playIn} play in for the last spots. In: clinched a spot.`,
   nhl: () => "Left: in the playoffs, the top 3 of each division and 2 wild cards (WC). Right: chasing a wild card.",
