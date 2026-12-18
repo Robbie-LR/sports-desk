@@ -21,6 +21,10 @@ Scores, odds and league leaders for your favorite teams on a Spotify Car Thing, 
 - College basketball alerts (1.10): the NBA's moments with two halves (`regulationOf()`: "Halftime" after the 1st, the close game and late lead changes in the last 2 minutes of the 2nd half, period 3 on is overtime), and a games setting with a Top 25 choice; the moments list is shared with the NBA. College names take singular verbs ("Texas takes the lead"). Opponents outside Division I have no team record, so their runs and baskets don't alert. If ESPN leaves out a game's last plays, any league's watcher sends "Final" from the scoreboard once the game is over.
 - NHL alerts (1.8.0): the same watcher with `judgeHockey()`, and their own settings (which games, and which moments). Goals (power-play, shorthanded and empty-net goals named so, with scorer and assists), power plays (penalties at one stoppage are counted per team, so offsetting minors give none, and fights, misconducts and penalty shots never do; a penalty is held for one more poll until a later play shows the stoppage is over), and period ends ("End of regulation" when tied after the 3rd, "Final", "Final in OT", "Final in a shootout"). Shootout attempts never alert, and their goals don't change the score: ESPN counts them in the plays' scores, so the final is the tie plus one for the shootout winner.
 
+## Installing in DeskThing
+
+In the DeskThing desktop app, add an app from a repository and paste `https://github.com/Robbie-LR/sports-desk`. DeskThing downloads the newest GitHub release and offers each later release as an update.
+
 ## The Car Thing's browser
 
 The Car Thing runs Chromium 69, so test there, not only in a desktop browser:
@@ -39,5 +43,15 @@ It then shows up in the list of leagues and in the settings.
 ## Building
 
 `npm install`, then `npm run build`. The result is in `dist/`.
+
+## Publishing a release
+
+DeskThing installs and updates the app from GitHub releases. For each version:
+
+1. Raise `version` (and `version_code`) in `deskthing/manifest.json`, and `version` in `package.json` to match.
+2. `npm run build`. It writes `dist/sportsdesk-vX.Y.Z.zip` and `dist/latest.json`, whose `updateUrl` points at that zip on the latest release.
+3. Create a GitHub release tagged `vX.Y.Z`, marked Latest, with three files attached: the zip, `latest.json`, and a copy of `latest.json` named `sportsdesk.json`.
+
+DeskThing only accepts a zip whose name contains the app id, which is why `package.json`'s `name` is `sportsdesk` (the build names the zip after it). `repository` in the manifest must stay the repo's URL, or `updateUrl` comes out empty.
 
 The app's id is `sportsdesk` since 1.7.0. Up to 1.6.5 it was `nfldesk`, from when it was NFL Desk. DeskThing keeps an app's saved data under its id, so a new id is a new app to it: until `sportsdesk` has teams of its own, it copies the teams and settings saved under `nfldesk` once (`server/saved.ts` and `loadPicks` in `server/index.ts`). The old app then has to be uninstalled in DeskThing, or both run. DeskThing shows an app's icon only from `deskthing/icons/<id>.svg`.
