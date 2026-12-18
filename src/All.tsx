@@ -24,7 +24,7 @@ const keyOf = (m: MyGame) => `${m.league} ${m.game?.id ?? "off"}`;
 const All: React.FC<{
   all: AllState;
   onLeague: (league: string) => void; // open a league
-  onVisit: (league: string, screen: LeagueScreen) => void; // open one of its screens, then come back
+  onVisit: (league: string, screen: LeagueScreen, teams?: string[]) => void; // open one of its screens, then come back
 }> = ({ all, onLeague, onVisit }) => {
   const { mine, leagues } = all;
   const [screen, setScreen] = useState<Screen>("home");
@@ -87,8 +87,14 @@ const All: React.FC<{
   const pickLeague = (key: string) => (key === all.league.key ? setScreen("home") : onLeague(key));
 
   const onAction = (a: HwAction) => {
-    // The button above the dial: the standings (only the NFL has them).
-    if (a.kind === "m") return all.standingsIn[0] && onVisit(all.standingsIn[0], "standings");
+    // The button above the dial: the standings of the game in view, if its league has them,
+    // or else of the first league that does (the NFL, NBA and NHL do).
+    if (a.kind === "m") {
+      const game = screen === "list" ? mine[clamp(listIdx, mine.length)] : now;
+      const league = game && all.standingsIn.includes(game.league) ? game.league : all.standingsIn[0];
+      const teams = game?.league === league && game.game ? [game.game.away.abbr, game.game.home.abbr] : undefined;
+      return league && onVisit(league, "standings", teams);
+    }
     if (a.kind === "preset") {
       const there = (a.long ? HOLD : PRESS)[a.n];
       const league = (screen === "list" ? mine[clamp(listIdx, mine.length)] : now)?.league;

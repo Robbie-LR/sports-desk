@@ -106,4 +106,5 @@ export const nba: League = {
     // x or xp = in the playoffs, e = out of them. pb is only a play-in game, so not settled.
     clinched: { division: /[yz*]/, playoffs: /^xp?$/, out: /^e$/ },
   },
+  standings: { playoffSpots: 6, playIn: 10 },
 };

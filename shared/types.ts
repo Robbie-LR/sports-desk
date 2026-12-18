@@ -150,14 +150,19 @@ export type StandingRow = {
   diff: string; // points scored minus allowed, e.g. "+79"
   streak: string; // e.g. "W2"
   clinched: "bye" | "division" | "playoffs" | "out" | ""; // what it has already won or lost
+  last10?: string; // NBA and NHL: the last ten games, e.g. "6-4" or "6-2-2"
+  gp?: string; // NHL: games played
+  points?: string; // NHL: standings points
 };
 
 // A division, best team first.
 export type StandingGroup = { name: string; conference: string; rows: StandingRow[] };
 
 export type Standings = {
+  league: string; // whose: the columns and the playoff format differ
   divisions: StandingGroup[]; // a conference's one after the other
-  playoffSpots: number; // per conference
+  playoffSpots: number; // per conference; in the NHL, 3 per division and 2 wild cards
+  playIn?: number; // NBA: the last seed in the play-in
   updatedText: string;
 };
 

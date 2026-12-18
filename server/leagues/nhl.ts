@@ -124,4 +124,6 @@ export const nhl: League = {
     // x = in the playoffs, e = out of them.
     clinched: { division: /[yz*]/, playoffs: /^x$/, out: /^e$/ },
   },
+  standings: { playoffSpots: 8 }, // 3 from each division and 2 wild cards
+
 };

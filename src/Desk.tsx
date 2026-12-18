@@ -2,7 +2,7 @@
 // Screens: home, myteam (full-screen team panel), scores, leaders (categories),
 // category (top 10 for one stat), random, picker (teams), periods (which week or day to
 // show), odds (season odds overview), oddslist (one of its pages, see odds.tsx), leagues,
-// standings (NFL: a division, or a conference by seed; see standings.tsx).
+// standings (NFL, NBA, NHL: a division, or a conference in playoff order; see standings.tsx).
 // Controls: dial turn = move, dial press = open/select, back = up one level,
 // top buttons 1-4 = My teams / Scores / Leaders / Random stat, hold 1 = team picker,
 // hold 2 = week or day picker, hold 3 = season odds, hold 4 = leagues. In the NFL the button
@@ -17,7 +17,7 @@ import { type DeskState, type Game, MSG, type Team } from "../shared/types";
 import { fitSize, textWidth } from "./fit";
 import { GameRow, GroupTiles, Header, LeagueLogo, LeagueTiles, Poll, ScoreLine, Shell, Swipe, TEAM_ROTATE_MS, Tap, TeamLogo, TeamPanel, clamp, slideClass, wrap } from "./ui";
 import { OddsOverviewRow, OddsPageView, oddsPages, oddsRows } from "./odds";
-import { ConferenceTable, DivisionTable, STANDINGS_HEIGHT, type StandingsView, conferencesOf, seeded } from "./standings";
+import { ConferenceTable, DivisionTable, STANDINGS_HEIGHT, type StandingsView, conferencesOf } from "./standings";
 import { teamShades } from "./teamColor";
 import { type HwAction, useHardware } from "./useHardware";
 
@@ -40,8 +40,9 @@ const Desk: React.FC<{
   desk: DeskState;
   onFavorites: (favorites: string[]) => void;
   visit?: Screen; // opened from All my teams: start on this screen, and go back there instead of home
+  visitTeams?: string[]; // and the teams of the game it was opened from, for the standings
   onVisitDone: () => void;
-}> = ({ desk, onFavorites, visit, onVisitDone }) => {
+}> = ({ desk, onFavorites, visit, visitTeams, onVisitDone }) => {
   const { league, leagues, teams, groups, leaders, periods, period } = desk;
   const [screen, setScreen] = useState<Screen>("home");
   const [homeIdx, setHomeIdx] = useState(0);
@@ -98,9 +99,10 @@ const Desk: React.FC<{
   const conferences = useMemo(() => conferencesOf(standings), [standings]);
   const places = useMemo(() => placesOf(standings), [standings]);
   // Of these divisions, the index of the one holding the earliest-picked favorite, or -1.
+  // `first`: teams to look for before the favorites, such as those of the game in view.
   const firstFavDivision = useCallback(
-    (list: { d: (typeof divisions)[number]; i: number }[]) => {
-      for (const abbr of favorites) {
+    (list: { d: (typeof divisions)[number]; i: number }[], first: string[] = []) => {
+      for (const abbr of [...first, ...favorites]) {
         const hit = list.find(({ d }) => d.rows.some((r) => r.abbr === abbr));
         if (hit) return hit.i;
       }
@@ -156,8 +158,11 @@ const Desk: React.FC<{
         if (screen === "standings") return standingsFrom.current === "home" ? goHome() : setScreen(standingsFrom.current);
         standingsFrom.current = screen;
         setStandView("division");
-        // Start on the division of the first favorite team (in the order they were picked).
-        setListIdx(Math.max(0, firstFavDivision(divisions.map((d, i) => ({ d, i })))));
+        // Start on the division of a favorite in the game in view (on a visit from All my
+        // teams, the game it came from), or else of the first favorite picked.
+        const game = visiting ? undefined : slides[slideNow]?.game;
+        const inView = (visitTeams ?? (game ? [game.away.abbr, game.home.abbr] : [])).filter((abbr) => favorites.includes(abbr));
+        setListIdx(Math.max(0, firstFavDivision(divisions.map((d, i) => ({ d, i })), inView)));
         setSlideDir(0);
         setScreen(s);
         return;
@@ -173,7 +178,7 @@ const Desk: React.FC<{
       setSlideDir(0);
       setScreen(s);
     },
-    [desk.favorites, desk.favoritesReady, periods, period, leagues, league, screen, divisions, firstFavDivision, goHome],
+    [desk.favorites, desk.favoritesReady, periods, period, leagues, league, screen, divisions, firstFavDivision, goHome, visiting, visitTeams, slides, slideNow, favorites],
   );
 
   const saveFavorites = useCallback(() => {
@@ -451,8 +456,8 @@ const Desk: React.FC<{
           <div className="shrink-0 overflow-hidden" style={{ height: STANDINGS_HEIGHT }}>
           <Swipe onSwipe={turnStandings}>
             <div key={`${standView} ${at}`} className={`w-full h-full flex flex-col ${slideClass(slideDir) || "fade-in"}`}>
-              {division && <DivisionTable division={division} teams={teamMap} favs={favs} />}
-              {conference && <ConferenceTable rows={seeded(standings, conference)} spots={standings.playoffSpots} teams={teamMap} favs={favs} />}
+              {division && <DivisionTable league={standings.league} division={division} teams={teamMap} favs={favs} />}
+              {conference && <ConferenceTable standings={standings} conference={conference} teams={teamMap} favs={favs} />}
             </div>
           </Swipe>
           </div>

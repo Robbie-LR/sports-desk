@@ -27,8 +27,9 @@ export type League = {
   stats: StatDef[]; // the rows under the score, then those only on the full screen (`extra`)
   leaders: LeaderDef[];
   odds: OddsDef;
-  // The standings screen, by division: how many teams per conference make the playoffs.
-  standings?: { playoffSpots: number };
+  // The standings screen, by division: how many teams per conference make the playoffs, and in
+  // the NBA the last seed in the play-in.
+  standings?: { playoffSpots: number; playIn?: number };
 };
 
 // "East 1st Round, Game 1" for ESPN's "East 1st Round - Game 1", in leagues that play a series.

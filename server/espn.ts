@@ -706,16 +706,23 @@ export async function standingsTable(l: League, teams: Team[]): Promise<Omit<Sta
         const text = (name: string) => String(stat(name)?.displayValue ?? "");
         const mark = text("clincher");
         const ties = Number(stat("ties")?.value ?? 0);
+        const hockey = l.sport === "hockey";
+        // "7-2-1, 0 PTS" in hockey: the points of a part of the season mean nothing.
+        const games = (name: string) => text(name).replace(/,.*$/, "");
         return {
           abbr: teams.find((t) => t.id === String(e.team?.id))?.abbr ?? renamed(l, e.team?.abbreviation),
           seed: Number(stat("playoffSeed")?.value) || 0,
-          record: `${text("wins") || 0}-${text("losses") || 0}${ties ? `-${ties}` : ""}`,
+          // Hockey: wins, regulation losses and overtime losses.
+          record: `${text("wins") || 0}-${text("losses") || 0}${hockey ? `-${text("otLosses") || 0}` : ties ? `-${ties}` : ""}`,
           pct: text("winPercent"),
           gb: text("gamesBehind") || "-",
-          div: text("vsdiv") || text("divisionRecord"),
-          conf: text("vsconf"),
-          diff: text("pointDifferential"),
+          div: games("vsdiv") || text("divisionRecord"),
+          conf: games("vsconf"),
+          // Basketball: per game, as ESPN shows it, so it compares across games played.
+          diff: l.sport === "basketball" ? text("differential") : text("pointDifferential"),
           streak: text("streak"),
+          ...(stat("lasttengames") ? { last10: games("lasttengames") } : undefined),
+          ...(hockey ? { gp: text("gamesPlayed"), points: text("points") } : undefined),
           clinched:
             mark === "*" ? "bye"
             : clinched?.division.test(mark) ? "division"
@@ -728,5 +735,6 @@ export async function standingsTable(l: League, teams: Team[]): Promise<Omit<Sta
       if (rows.length) divisions.push({ name: String(division.name), conference: String(conference.abbreviation ?? conference.name), rows });
     }
   }
-  return { divisions, playoffSpots: l.standings?.playoffSpots ?? 0 };
+  const playIn = l.standings?.playIn;
+  return { league: l.key, divisions, playoffSpots: l.standings?.playoffSpots ?? 0, ...(playIn ? { playIn } : undefined) };
 }

@@ -10,7 +10,7 @@ import { Shell } from "./ui";
 
 type State = DeskState | AllState;
 // A league's screen opened from All my teams, which it goes back to.
-type Visit = { league: string; screen: Screen };
+type Visit = { league: string; screen: Screen; teams?: string[] }; // teams: the game in view, to start the standings on
 
 const openLeague = (key: string) => DeskThing.send({ type: MSG.SET, request: "league", payload: key } as any);
 
@@ -73,8 +73,8 @@ const Screens: React.FC = () => {
           setView((v) => ({ ...v, visit: null }));
           openLeague(key);
         }}
-        onVisit={(league, screen) => {
-          setView((v) => ({ ...v, visit: { league, screen } }));
+        onVisit={(league, screen, teams) => {
+          setView((v) => ({ ...v, visit: { league, screen, teams } }));
           openLeague(league);
         }}
       />
@@ -86,6 +86,7 @@ const Screens: React.FC = () => {
       key={state.league.key}
       desk={state}
       visit={visit?.league === state.league.key ? visit.screen : undefined}
+      visitTeams={visit?.league === state.league.key ? visit.teams : undefined}
       onVisitDone={() => openLeague(home.current)}
       onFavorites={(favorites) => setView((v) => (v.state && !("mine" in v.state) ? { ...v, state: { ...v.state, favorites } } : v))}
     />
