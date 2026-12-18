@@ -75,6 +75,14 @@ export type Odds = {
 // ("5 on 4", that team's first) and the time until the short team gets a player back.
 export type PowerPlay = { team: "away" | "home" | null; skaters: string; left: string };
 
+// Basketball: a team's fouls in this quarter (college: half), whether it is in the bonus (the
+// other team's fouls give it free throws; college has a double bonus) and its timeouts left.
+export type HoopsSide = { fouls: number; bonus: "" | "bonus" | "double"; timeouts: number };
+export type HoopsLine = { away: HoopsSide; home: HoopsSide };
+
+// Baseball: runners on 1st, 2nd and 3rd, the count, the outs, and who is batting and pitching.
+export type Diamond = { bases: [boolean, boolean, boolean]; balls: number; strikes: number; outs: number; batter: string; pitcher: string };
+
 export type Game = {
   id: string;
   state: GameState;
@@ -94,6 +102,8 @@ export type Game = {
   // team that just gained at least 10 points of it, and `by` how many; both stay for two minutes.
   win?: { away: number; home: number; swing?: "away" | "home"; by?: number };
   powerPlay?: PowerPlay; // hockey, live, for the favorites' games
+  hoops?: HoopsLine; // basketball, live, for the favorites' games
+  diamond?: Diamond; // baseball, during an at-bat
   tv: string; // e.g. "ESPN"
   stats: StatLine[]; // only for the favorites' games
   odds?: Odds;
@@ -156,18 +166,24 @@ export type StandingRow = {
   streak: string; // e.g. "W2"
   clinched: "bye" | "division" | "playoffs" | "out" | ""; // what it has already won or lost
   last10?: string; // NBA and NHL: the last ten games, e.g. "6-4" or "6-2-2"
+  home?: string; // MLB and college basketball: the record at home and away
+  road?: string;
   gp?: string; // NHL: games played
   points?: string; // NHL: standings points
 };
 
 // A division, best team first.
-export type StandingGroup = { name: string; conference: string; rows: StandingRow[] };
+export type StandingGroup = { name: string; conference: string; rows: StandingRow[] }; // college: conference ""
+
+// College: a team in the top poll. `previous` is its rank last week, 0 if it wasn't ranked.
+export type RankRow = { rank: number; abbr: string; record: string; previous: number };
 
 export type Standings = {
   league: string; // whose: the columns and the playoff format differ
   divisions: StandingGroup[]; // a conference's one after the other
   playoffSpots: number; // per conference; in the NHL, 3 per division and 2 wild cards
   playIn?: number; // NBA: the last seed in the play-in
+  top25?: { title: string; rows: RankRow[] }; // college: the top poll
   updatedText: string;
 };
 
@@ -232,7 +248,7 @@ export type AllState = {
 // In hockey "score" is a goal, "quarter" a period's end, and "powerplay" a penalty that gives one.
 // In basketball "run" is a 10-0 run, "lead" a go-ahead or tying basket in the last two minutes,
 // and "close" a game within 5 with two minutes left.
-export type AlertKind = "score" | "turnover" | "fumble" | "quarter" | "powerplay" | "run" | "lead" | "close";
+export type AlertKind = "score" | "turnover" | "fumble" | "quarter" | "powerplay" | "run" | "lead" | "close" | "homer" | "nohit";
 // banner: across the top; full: the whole screen; corner: a card bottom left; strip: along the
 // bottom; mixed: the whole screen for touchdowns and turnovers, a banner for the rest.
 export type AlertStyle = "banner" | "full" | "corner" | "strip" | "mixed";

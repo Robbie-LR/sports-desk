@@ -57,6 +57,8 @@ export const mlb: League = {
   tv,
   note,
   situation,
+  // 3 division winners and 3 wild cards per league.
+  standings: { playoffSpots: 6 },
   seasonStats: "team",
   seasonLeaders: "team",
   stats: [

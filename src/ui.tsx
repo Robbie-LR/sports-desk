@@ -300,6 +300,87 @@ const PowerPlayLine: React.FC<{ game: Game; wide?: boolean }> = ({ game, wide })
   );
 };
 
+// Basketball, live: each team's timeouts left as dots, its fouls in this period, and a yellow
+// "Bonus" (white "2x bonus" in college) when the other team's fouls give it free throws. The
+// small card has the teams side by side, the full screen one under the other.
+const HoopsLine: React.FC<{ game: Game; wide?: boolean }> = ({ game, wide }) => {
+  const line = game.hoops!;
+  const part = (s: "away" | "home", mirror: boolean) => {
+    const h = line[s];
+    const dots = (
+      <span key="dots" className="flex items-center">
+        {Array.from({ length: Math.max(h.timeouts, 0) }, (_, i) => (
+          <span key={i} className={`rounded-full bg-white ${wide ? "w-[9px] h-[9px] mr-[4px]" : "w-[9px] h-[9px] mx-[2px]"}`} />
+        ))}
+        {h.timeouts === 0 && <span className="text-white/60 text-[18px]">no TO</span>}
+      </span>
+    );
+    const fouls = <span key="fouls" className="mx-[8px] text-white/90">{h.fouls} {h.fouls === 1 ? "foul" : "fouls"}</span>;
+    const bonus = h.bonus && (
+      <span
+        key="bonus"
+        className="px-[7px] rounded-[6px] text-[17px] leading-[24px] font-bold"
+        style={h.bonus === "double" ? { background: "#ffffff", color: "#14181f" } : { background: "#ffd84d", color: "#1b1500" }}
+      >
+        {h.bonus === "double" ? "2x BONUS" : "BONUS"}
+      </span>
+    );
+    const parts = wide ? [<span key="abbr" className="w-[64px] font-bold text-left">{game[s].abbr}</span>, dots, fouls, bonus] : [dots, fouls, bonus];
+    return <div className={`flex items-center ${mirror ? "flex-row-reverse" : ""}`}>{parts}</div>;
+  };
+  return wide ? (
+    <div className="text-[21px] leading-[26px] whitespace-nowrap">
+      {part("away", false)}
+      {part("home", false)}
+    </div>
+  ) : (
+    <div className="flex items-center justify-between text-[20px] leading-[30px] h-[34px] whitespace-nowrap">
+      {part("away", false)}
+      {part("home", true)}
+    </div>
+  );
+};
+
+// Baseball, during an at-bat: the bases (yellow with a runner on), the count, the outs as
+// dots, and who is batting. The full screen has a second line with the pitcher.
+const DiamondLine: React.FC<{ game: Game; wide?: boolean }> = ({ game, wide }) => {
+  const d = game.diamond!;
+  const base = (x: number, y: number, on: boolean) => (
+    <rect x={x - 8} y={y - 8} width={16} height={16} transform={`rotate(45 ${x} ${y})`} rx={2} fill={on ? "#ffd84d" : "none"} stroke={on ? "#ffd84d" : "rgba(255,255,255,0.7)"} strokeWidth={2.5} />
+  );
+  const bases = (
+    <svg width={60} height={40} viewBox="0 0 60 40" className="shrink-0">
+      {base(30, 13, d.bases[1])}
+      {base(47, 27, d.bases[0])}
+      {base(13, 27, d.bases[2])}
+    </svg>
+  );
+  const outs = (
+    <span className="flex items-center ml-[12px]">
+      {[0, 1, 2].map((i) => (
+        <span key={i} className={`w-[11px] h-[11px] mx-[2px] rounded-full ${i < d.outs ? "bg-white" : "border-2 border-white/50"}`} />
+      ))}
+      <span className="ml-[5px] text-white/80 font-normal">{d.outs === 1 ? "out" : "outs"}</span>
+    </span>
+  );
+  const count = <span className="ml-[10px]">{d.balls}-{d.strikes}</span>;
+  return (
+    <div className={`flex flex-col items-center whitespace-nowrap ${wide ? "text-[24px] leading-[30px]" : "text-[24px] leading-[34px]"}`}>
+      <div className="flex items-center justify-center font-bold">
+        {bases}
+        {count}
+        {outs}
+        {!wide && d.batter && <span className="ml-[14px] font-normal text-[20px] text-white/90 truncate max-w-[150px]">{d.batter}</span>}
+      </div>
+      {wide && (d.batter || d.pitcher) && (
+        <div className="text-[19px] leading-[23px] text-white/90">
+          {[d.batter && `${d.batter} batting`, d.pitcher && `${d.pitcher} pitching`].filter(Boolean).join(" · ")}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const total = (s: SideStat) => s.total || "-";
 
 // A team's number as one value for the bars: "4/9" is a rate, "+9" and "51.7%" are numbers.
@@ -587,6 +668,10 @@ export const TeamPanel: React.FC<{
         <DownLine key="situation" down={game.down} wide />
       ) : game.powerPlay ? (
         <PowerPlayLine key="situation" game={game} wide />
+      ) : game.hoops ? (
+        <HoopsLine key="situation" game={game} wide />
+      ) : game.diamond ? (
+        <DiamondLine key="situation" game={game} wide />
       ) : (
         game.situation && (
           <div key="situation" className="text-[20px] leading-[25px] whitespace-nowrap">
@@ -599,7 +684,7 @@ export const TeamPanel: React.FC<{
           {side(game.away)}
           <div className="flex-1 min-w-0 flex flex-col items-center text-center">
             {time || <Scores game={game} wide />}
-            {[situation, note, line].filter(Boolean).slice(0, 2)}
+            {((game.hoops || game.diamond) && !game.down && !game.powerPlay ? [situation] : [situation, note, line]).filter(Boolean).slice(0, 2)}
           </div>
           {side(game.home)}
         </div>
@@ -619,6 +704,10 @@ export const TeamPanel: React.FC<{
             <DownLine down={game.down} />
           ) : game.powerPlay ? (
             <PowerPlayLine game={game} />
+          ) : game.hoops ? (
+            <HoopsLine game={game} />
+          ) : game.diamond ? (
+            <DiamondLine game={game} />
           ) : (
             game.situation && <div className="text-center text-[19px] leading-[23px]">{game.situation}</div>
           )}

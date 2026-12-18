@@ -1,10 +1,11 @@
 // Reads one league's data from ESPN's public site API and trims it to the shapes in
 // shared/types.ts. The API is free and keyless but UNOFFICIAL and undocumented, so
 // everything that knows its formats lives in this file, schedule.ts and leagues/.
-import type { DivisionOdds, Game, GameState, LeaderList, Odds, OddsEntry, OddsList, PowerPlay, SeasonOdds, SideStat, StandingGroup, StandingRow, Standings, StatLine, Team, TeamGroup } from "../shared/types";
+import type { DivisionOdds, Game, GameState, LeaderList, Diamond, HoopsLine, Odds, OddsEntry, OddsList, PowerPlay, SeasonOdds, SideStat, RankRow, StandingGroup, StandingRow, Standings, StatLine, Team, TeamGroup } from "../shared/types";
 import type { League, LeaderDef, StatDef, TopPlayer } from "./league";
 import type { When } from "./schedule";
 import { gameTime, powerPlayAt } from "./powerplay";
+import { hoopsAt, hoopsNow, rulesOf } from "./hoops";
 
 const site = (l: League) => `https://site.api.espn.com/apis/site/v2/sports/${l.sport}/${l.key}`;
 const core = (l: League) => `https://sports.core.api.espn.com/v2/sports/${l.sport}/leagues/${l.key}`;
@@ -256,6 +257,8 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
     // In percent with one decimal, so the screen can tell 99.5% from a sure thing.
     const pct = (n: unknown) => (typeof n === "number" && isFinite(n) ? Math.round(n * 1000) / 10 : NaN);
     const win = state === "in" && l.key === "nfl" && p ? { away: pct(p.awayWinPercentage), home: pct(p.homeWinPercentage) } : undefined;
+    // Baseball, during an at-bat (not between half-innings).
+    const diamond = state === "in" && l.sport === "baseball" && s && !/^(Mid|End)/.test(detail) ? diamondOf(s) : undefined;
     const game: Game = {
       id: String(ev.id),
       state,
@@ -268,6 +271,7 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
       situation: state === "in" && comp.situation ? l.situation?.(comp.situation, detail) ?? "" : "",
       ...(state === "in" && l.sport === "football" && (holder === "home" || holder === "away") ? { possession: holder } : undefined),
       ...(down ? { down } : undefined),
+      ...(diamond ? { diamond } : undefined),
       ...(win && !isNaN(win.away) && !isNaN(win.home) ? { win } : undefined),
       tv: channel(l, comp),
       stats: [],
@@ -284,6 +288,22 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
     byes,
     starts,
     opponents: [...opponents.values()],
+  };
+}
+
+// ESPN's baseball situation as the diamond. Nothing if it doesn't have the outs.
+function diamondOf(s: any): Diamond | undefined {
+  const n = (x: unknown) => (typeof x === "number" && x >= 0 ? x : Number(x) >= 0 ? Number(x) : NaN);
+  const outs = n(s.outs);
+  if (!(outs < 3)) return undefined;
+  const who = (p: any) => String(p?.athlete?.shortName ?? p?.athlete?.displayName ?? "");
+  return {
+    bases: [!!s.onFirst, !!s.onSecond, !!s.onThird],
+    balls: Math.min(3, n(s.balls) || 0),
+    strikes: Math.min(2, n(s.strikes) || 0),
+    outs,
+    batter: who(s.batter),
+    pitcher: who(s.pitcher),
   };
 }
 
@@ -316,6 +336,7 @@ export type Play = {
   scoring: boolean;
   penalty: boolean; // hockey: a penalty call
   strength: string; // hockey: "Even Strength", "Power Play", "Shorthanded"
+  half: string; // baseball: "Top" or "Bottom"
 };
 
 const PLAYS_PER_PAGE = 25;
@@ -349,6 +370,7 @@ export async function plays(l: League, gameId: string, from: number | null): Pro
         scoring: !!p.scoringPlay,
         penalty: !!p.isPenalty,
         strength: String(p.strength?.text ?? ""),
+        half: String(p.period?.type ?? ""),
       });
     });
   }
@@ -389,17 +411,32 @@ async function seasonLeaders(l: League, teamId: string, { year, type }: SeasonPa
 
 // Both teams' numbers with each team's top player: from the game itself, or for the season
 // so far if it hasn't started.
-export async function matchup(l: League, game: Game): Promise<{ stats: StatLine[]; powerPlay?: PowerPlay }> {
+export async function matchup(l: League, game: Game): Promise<{ stats: StatLine[]; powerPlay?: PowerPlay; hoops?: HoopsLine }> {
   const data = await getJson(`${site(l)}/summary?event=${game.id}`);
-  return { stats: await matchupStats(l, game, data), powerPlay: livePowerPlay(l, game, data) };
+  return { stats: await matchupStats(l, game, data), powerPlay: livePowerPlay(l, game, data), hoops: liveHoops(l, game, data) };
+}
+
+// The teams' ESPN numbers, from the summary.
+const summaryIds = (data: any) => {
+  const competitors: any[] = data?.header?.competitions?.[0]?.competitors ?? [];
+  const id = (homeAway: string) => String(competitors.find((c) => c.homeAway === homeAway)?.team?.id ?? "");
+  return { away: id("away"), home: id("home") };
+};
+
+// Basketball, live: fouls, bonus and timeouts, from the plays in the summary.
+function liveHoops(l: League, game: Game, data: any): HoopsLine | undefined {
+  const rules = rulesOf(l.key);
+  if (!rules || game.state !== "in") return undefined;
+  const ids = summaryIds(data);
+  const now = hoopsNow(game.detail, rules.halves);
+  if (!ids.away || !ids.home || !now) return undefined;
+  return hoopsAt(data?.plays ?? [], ids, now, rules);
 }
 
 // Hockey, live: the power play, from the penalties in the summary.
 function livePowerPlay(l: League, game: Game, data: any): PowerPlay | undefined {
   if (l.sport !== "hockey" || game.state !== "in") return undefined;
-  const competitors: any[] = data?.header?.competitions?.[0]?.competitors ?? [];
-  const id = (homeAway: string) => String(competitors.find((c) => c.homeAway === homeAway)?.team?.id ?? "");
-  const ids = { away: id("away"), home: id("home") };
+  const ids = summaryIds(data);
   const playoffs = data?.header?.season?.type === 3;
   const now = gameTime(game.detail, playoffs);
   if (!ids.away || !ids.home || now === undefined) return undefined;
@@ -713,11 +750,14 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
 // By division, best first. ESPN lists a division's teams in no order, but numbers every team
 // by its place in the conference, after the tiebreakers, which also puts a division in order.
 export async function standingsTable(l: League, teams: Team[]): Promise<Omit<Standings, "updatedText">> {
-  const table = await standings(l);
+  const [table, top25] = await Promise.all([l.standings?.pollOnly ? undefined : standings(l), l.standings?.top25 ? topPoll(l) : undefined]);
   const clinched = l.odds.clinched;
   const divisions: StandingGroup[] = [];
   for (const conference of table?.children ?? []) {
-    for (const division of conference.children ?? []) {
+    // College basketball: conferences with no divisions, each a page of its own.
+    const groups = conference.children?.length ? conference.children : [{ ...conference, name: conference.shortName ?? conference.name }];
+    const flat = !conference.children?.length;
+    for (const division of groups) {
       const rows = (division.standings?.entries ?? []).map((e: any): StandingRow => {
         const stat = (name: string) => e.stats?.find((s: any) => s.name === name || s.type === name);
         const text = (name: string) => String(stat(name)?.displayValue ?? "");
@@ -740,6 +780,7 @@ export async function standingsTable(l: League, teams: Team[]): Promise<Omit<Sta
           streak: text("streak"),
           ...(stat("lasttengames") ? { last10: games("lasttengames") } : undefined),
           ...(hockey ? { gp: text("gamesPlayed"), points: text("points") } : undefined),
+          ...(stat("Home") ? { home: text("Home"), road: text("Road") } : undefined),
           clinched:
             mark === "*" ? "bye"
             : clinched?.division.test(mark) ? "division"
@@ -749,9 +790,29 @@ export async function standingsTable(l: League, teams: Team[]): Promise<Omit<Sta
         };
       });
       rows.sort((a: StandingRow, b: StandingRow) => (a.seed || 99) - (b.seed || 99));
-      if (rows.length) divisions.push({ name: String(division.name), conference: String(conference.abbreviation ?? conference.name), rows });
+      // "American League East" to "AL East".
+      const name = String(division.name).replace(/^American League\b/, "AL").replace(/^National League\b/, "NL");
+      if (rows.length) divisions.push({ name, conference: flat ? "" : String(conference.abbreviation ?? conference.name), rows });
     }
   }
   const playIn = l.standings?.playIn;
-  return { league: l.key, divisions, playoffSpots: l.standings?.playoffSpots ?? 0, ...(playIn ? { playIn } : undefined) };
+  return { league: l.key, divisions, playoffSpots: l.standings?.playoffSpots ?? 0, ...(playIn ? { playIn } : undefined), ...(top25 ? { top25 } : undefined) };
+}
+
+// College: the first of the league's polls that has teams (football's CFP rankings only come
+// from November; before that the AP poll).
+async function topPoll(l: League): Promise<Standings["top25"]> {
+  const data = await getJson(`${site(l)}/rankings`);
+  for (const { type, title } of l.polls ?? []) {
+    const ranks: any[] = (data?.rankings ?? []).find((r: any) => r.type === type)?.ranks ?? [];
+    if (!ranks.length) continue;
+    const rows = ranks.slice(0, 25).map((x: any): RankRow => ({
+      rank: Number(x.current) || 0,
+      abbr: renamed(l, x.team?.abbreviation),
+      record: String(x.recordSummary ?? ""),
+      previous: Number(x.previous) || 0,
+    }));
+    return { title, rows };
+  }
+  return undefined;
 }

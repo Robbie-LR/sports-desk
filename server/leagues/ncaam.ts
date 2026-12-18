@@ -109,6 +109,7 @@ export const ncaam: League = {
     { type: "usa", title: "Coaches Poll" },
   ],
   tv: (names) => names.split("/")[0], // "TBS/truTV/HBO Max"
+  standings: { playoffSpots: 0, top25: true }, // by conference, and the AP Top 25
   note,
   seasonStats: "game",
   stats: basketballStats,

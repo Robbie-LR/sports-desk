@@ -1,5 +1,5 @@
-// Football, NHL and basketball alerts: a score, a turnover, a fumble, a power play, a run, a
-// close finish or the end of a quarter or period, sent to the Car Thing as it happens. One of these per league keeps
+// Football, NHL, basketball and MLB alerts: a score, a turnover, a fumble, a power play, a run, a
+// close finish, a no-hitter or the end of a quarter or period, sent to the Car Thing as it happens. One of these per league keeps
 // its own watch on the live games, apart from the feeds, so alerts come whatever league or
 // screen is open. ESPN writes college
 // plays a little differently ("#6 D.Alston", "recovered by TULSA"); judge() reads both.
@@ -438,9 +438,102 @@ export function judgeBasketball(
   return found.find((f) => f.kinds.some((k) => moments.includes(k)));
 }
 
+// ---------- baseball ----------
+
+// What a game has had so far: hits and runners on base by each team, and what was told.
+export type Ballgame = { hits: Before; reached: Before; told: Set<string> };
+export const newBallgame = (): Ballgame => ({ hits: { away: 0, home: 0 }, reached: { away: 0, home: 0 }, told: new Set() });
+
+const HIT = /\b(singled|doubled|tripled|homered|hit an inside-the-park home run)\b/i;
+const ON_BASE = /\b(walked|intentionally walked|hit by pitch|reached on|safe on)\b/i;
+const NO_HIT_FROM = 7; // tell of a no-hitter after this many innings
+
+const inning = (n: number) => `${n}${(n % 100 < 11 || n % 100 > 13) && ["th", "st", "nd", "rd"][n % 10] || "th"}`;
+// ESPN's halves are "Top" and "Bottom", and the plays that end them "Mid" (after the top) and
+// "End" (after the bottom).
+const bottom = (p: espn.Play) => /^(Bot|End)/i.test(p.half);
+const halfName = (p: espn.Play) => `${bottom(p) ? "Bot" : "Top"} ${inning(p.period)}`;
+const batting = (p: espn.Play): "away" | "home" => (bottom(p) ? "home" : "away");
+
+// "Williamson singled to right, Fortes scored, Simpson to second." to its first clause and the
+// runners who scored: "Williamson singled to right, Fortes scored". At most 60 letters.
+export function runDetail(text: string): string {
+  const parts = text.replace(/\.$/, "").split(/,\s*/);
+  const scored = parts.slice(1).filter((x) => /\bscored\b|\bhome\b/.test(x));
+  const out = [parts[0].replace(/\s*\(\d+ feet\)/, ""), ...scored].join(", ");
+  return out.length > 60 ? out.slice(0, 59).replace(/[ ,]+\S*$/, "") + "…" : out;
+}
+
+// What a baseball play is worth an alert for. `ball` keeps the hits and runners, so a
+// no-hitter can be told; it is updated here, also for plays that don't alert.
+export function judgeBaseball(
+  play: espn.Play,
+  game: Pick<Game, "away" | "home">,
+  teams: Teams,
+  before: Before,
+  ball: Ballgame,
+  moments: AlertKind[] = ["score", "homer", "lead", "quarter", "nohit"],
+): Omit<Alert, "session" | "style" | "seconds" | "away" | "home"> | undefined {
+  const matchup = `${game.away.abbr} at ${game.home.abbr}`;
+  const found: Omit<Alert, "session" | "style" | "seconds" | "away" | "home">[] = [];
+  const side = batting(play);
+  if (/^Play Result$/i.test(play.type)) {
+    if (HIT.test(play.text)) ball.hits[side]++;
+    if (HIT.test(play.text) || ON_BASE.test(play.text)) ball.reached[side]++;
+  }
+  if (/^End Game|^Game End|^End of Game/i.test(play.type)) {
+    found.push({ id: play.id, kinds: ["quarter"], big: false, title: play.period > 9 ? `Final in ${play.period}` : "Final", detail: matchup, clock: "" });
+  }
+  // Extra innings: the 9th is over with the score tied.
+  if (/^End Inning$/i.test(play.type) && bottom(play) && play.period >= 9 && play.away === play.home && !ball.told.has(`extra${play.period}`)) {
+    ball.told.add(`extra${play.period}`);
+    if (play.period === 9) found.push({ id: play.id, kinds: ["quarter"], big: false, title: "Extra innings", detail: `Tied ${play.away}-${play.home}, ${matchup}`, clock: "" });
+  }
+  // A no-hitter (or perfect game) after the 7th and the 8th: when the batting team's half ends.
+  if (/^End Inning$/i.test(play.type) && play.period >= NO_HIT_FROM && play.period <= 8 && ball.hits[side] === 0) {
+    const pitching = side === "away" ? teams.home : teams.away;
+    const perfect = ball.reached[side] === 0;
+    const key = `nohit${side}${play.period}`;
+    if (pitching && !ball.told.has(key)) {
+      ball.told.add(key);
+      found.push({
+        id: play.id,
+        kinds: ["nohit"],
+        big: true,
+        title: `${perfect ? "Perfect game" : "No-hitter"} through ${play.period}`,
+        detail: `${pitching.short} ${perfect ? "haven't allowed a runner" : "haven't allowed a hit"}, ${matchup}`,
+        team: pitching,
+        clock: `${bottom(play) ? "End" : "Mid"} ${inning(play.period)}`,
+      });
+    }
+  }
+  const runs = scores(play) ? play.away + play.home - before.away - before.home : 0;
+  if (runs > 0) {
+    const team = play.away > before.away ? teams.away : teams.home;
+    const scorer: "away" | "home" = play.away > before.away ? "away" : "home";
+    const other = scorer === "away" ? "home" : "away";
+    const [was, now] = [before[scorer] - before[other], play[scorer] - play[other]];
+    const homer = /\bhomered\b|home run/i.test(play.text);
+    const kinds: AlertKind[] = ["score"];
+    if (homer) kinds.push("homer");
+    let title = homer ? (runs === 4 ? "Grand slam" : runs === 1 ? "Solo homer" : `${runs}-run homer`) : runs === 1 ? "Run scores" : `${runs} runs score`;
+    let big = homer;
+    if (team && was <= 0 && now > 0) {
+      kinds.push("lead");
+      title = homer ? `${title}, ${team.short} lead` : `${team.short} take the lead`;
+      big = true;
+    } else if (team && was < 0 && now === 0) {
+      kinds.push("lead");
+      title = homer ? `${title} ties it` : `${team.short} tie it`;
+    }
+    found.push({ id: play.id, kinds, big, title, detail: runDetail(play.text), team, clock: halfName(play) });
+  }
+  return found.find((f) => f.kinds.some((k) => moments.includes(k)));
+}
+
 // ---------- watching the games ----------
 
-type Watch = { count: number; seen: Set<string>; away: number; home: number; ended: boolean; hoops: Hoops };
+type Watch = { count: number; seen: Set<string>; away: number; home: number; ended: boolean; hoops: Hoops; ball: Ballgame };
 
 export class Alerts {
   private running = false;
@@ -535,6 +628,16 @@ export class Alerts {
       const score = newest ? { away: newest.away, home: newest.home } : { away: Number(g.away.score) || 0, home: Number(g.home.score) || 0 };
       // Basketball: a run under way, or a close finish already told, carries on from here.
       const hoops = newHoops();
+      // Baseball: the hits so far, for a no-hitter, so all the plays from the start.
+      const ball = newBallgame();
+      if (this.league.sport === "baseball") {
+        const all = await espn.plays(this.league, g.id, 0);
+        let was = { away: 0, home: 0 };
+        for (const p of all.plays.sort((a, b) => a.index - b.index)) {
+          judgeBaseball(p, g, { away: undefined, home: undefined, byId: () => undefined }, was, ball, []);
+          if (scores(p)) was = { away: p.away, home: p.home };
+        }
+      }
       if (this.league.sport === "basketball") {
         const no = { away: undefined, home: undefined, byId: () => undefined };
         let was = { away: 0, home: 0 };
@@ -543,7 +646,7 @@ export class Alerts {
           if (scores(p)) was = { away: p.away, home: p.home };
         }
       }
-      this.watches.set(g.id, { count, seen: new Set(plays.map((p) => p.id)), ...score, ended: g.state === "post", hoops });
+      this.watches.set(g.id, { count, seen: new Set(plays.map((p) => p.id)), ...score, ended: g.state === "post", hoops, ball });
       return;
     }
     // A few plays back too: ESPN sometimes slots a play in late, just before the newest ones.
@@ -585,7 +688,9 @@ export class Alerts {
         ? judgeHockey(p, g, teams, before, fresh.filter((q) => q !== p && q.period === p.period && q.clock === p.clock))
         : this.league.sport === "basketball"
           ? judgeBasketball(p, g, teams, before, w.hoops, moments, regulationOf(this.league))
-          : judge(p, g, teams, before);
+          : this.league.sport === "baseball"
+            ? judgeBaseball(p, g, teams, before, w.ball, moments)
+            : judge(p, g, teams, before);
       if (found) send(found);
     }
     if (wait !== undefined) w.count = Math.min(w.count, wait); // read again from there next time

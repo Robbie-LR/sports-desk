@@ -17,7 +17,7 @@ import { type DeskState, type Game, MSG, type Team } from "../shared/types";
 import { fitSize, textWidth } from "./fit";
 import { GameRow, GroupTiles, Header, LeagueLogo, LeagueTiles, Poll, ScoreLine, Shell, Swipe, TEAM_ROTATE_MS, Tap, TeamLogo, TeamPanel, clamp, slideClass, wrap } from "./ui";
 import { OddsOverviewRow, OddsPageView, oddsPages, oddsRows } from "./odds";
-import { ConferenceTable, DivisionTable, STANDINGS_HEIGHT, type StandingsView, conferencesOf } from "./standings";
+import { ConferenceTable, DivisionTable, STANDINGS_HEIGHT, type StandingsView, Top25Table, conferencesOf } from "./standings";
 import { teamShades } from "./teamColor";
 import { type HwAction, useHardware } from "./useHardware";
 
@@ -110,7 +110,12 @@ const Desk: React.FC<{
     },
     [favorites],
   );
-  const pageCount = standView === "division" ? divisions.length : conferences.length;
+  // The standings' views that this league has, in the order a press goes through them.
+  const views = useMemo(
+    () => [divisions.length ? "division" : "", conferences.length ? "conference" : "", standings?.top25 ? "top25" : ""].filter(Boolean) as StandingsView[],
+    [divisions.length, conferences.length, standings?.top25],
+  );
+  const pageCount = standView === "division" ? divisions.length : standView === "conference" ? conferences.length : 1;
   const oPages = useMemo(() => oddsPages(oRows, favorites), [oRows, favorites]);
 
   const slides = useMemo(() => slidesOf(desk, favorites), [desk, favorites]);
@@ -157,12 +162,14 @@ const Desk: React.FC<{
         // Pressed again, it closes them.
         if (screen === "standings") return standingsFrom.current === "home" ? goHome() : setScreen(standingsFrom.current);
         standingsFrom.current = screen;
-        setStandView("division");
         // Start on the division of a favorite in the game in view (on a visit from All my
-        // teams, the game it came from), or else of the first favorite picked.
+        // teams, the game it came from), or else of the first favorite picked. College, with no
+        // favorite in a conference (or no conferences, in football): the Top 25.
         const game = visiting ? undefined : slides[slideNow]?.game;
         const inView = (visitTeams ?? (game ? [game.away.abbr, game.home.abbr] : [])).filter((abbr) => favorites.includes(abbr));
-        setListIdx(Math.max(0, firstFavDivision(divisions.map((d, i) => ({ d, i })), inView)));
+        const at = firstFavDivision(divisions.map((d, i) => ({ d, i })), inView);
+        setStandView(at < 0 && standings?.top25 ? "top25" : "division");
+        setListIdx(Math.max(0, at));
         setSlideDir(0);
         setScreen(s);
         return;
@@ -178,7 +185,7 @@ const Desk: React.FC<{
       setSlideDir(0);
       setScreen(s);
     },
-    [desk.favorites, desk.favoritesReady, periods, period, leagues, league, screen, divisions, firstFavDivision, goHome, visiting, visitTeams, slides, slideNow, favorites],
+    [desk.favorites, desk.favoritesReady, periods, period, leagues, league, screen, divisions, firstFavDivision, goHome, visiting, visitTeams, slides, slideNow, favorites, standings],
   );
 
   const saveFavorites = useCallback(() => {
@@ -253,18 +260,22 @@ const Desk: React.FC<{
     setSlideDir(dir);
     setListIdx((i) => wrap(i + dir, pageCount));
   };
-  // Between one division and its whole conference.
+  // The next view: from a division to its whole conference and back, or in college between the
+  // conferences and the Top 25.
+  const nextView = views[(views.indexOf(standView) + 1) % Math.max(1, views.length)];
   const flipStandings = () => {
-    if (standView === "division") {
+    if (!nextView || nextView === standView) return;
+    if (nextView === "conference") {
       setListIdx(Math.max(0, conferences.indexOf(divisions[clamp(listIdx, divisions.length)]?.conference)));
-      setStandView("conference");
-    } else {
+    } else if (nextView === "division" && standView === "conference") {
       const conference = conferences[clamp(listIdx, conferences.length)];
       const inIt = divisions.map((d, i) => ({ d, i })).filter(({ d }) => d.conference === conference);
       const mine = firstFavDivision(inIt);
       setListIdx(mine >= 0 ? mine : inIt[0]?.i ?? 0);
-      setStandView("division");
-    }
+    } else if (nextView === "division") {
+      setListIdx(Math.max(0, firstFavDivision(divisions.map((d, i) => ({ d, i })))));
+    } else setListIdx(0);
+    setStandView(nextView);
     setSlideDir(0);
   };
 
@@ -431,8 +442,10 @@ const Desk: React.FC<{
     const at = clamp(listIdx, pageCount);
     const division = standView === "division" ? divisions[at] : undefined;
     const conference = standView === "conference" ? conferences[at] : undefined;
-    const title = division ? division.name : conference ? `${conference} playoff picture` : "Standings";
-    const other = division ? `the ${division.conference}` : "divisions";
+    const top25 = standView === "top25" ? standings?.top25 : undefined;
+    const title = division ? division.name : conference ? `${conference} playoff picture` : top25 ? top25.title : "Standings";
+    const other =
+      nextView === "conference" ? `the ${division?.conference}` : nextView === "top25" ? "the Top 25" : nextView === "division" ? (conferences.length ? "divisions" : "conferences") : "";
     return (
       <Shell>
         <Header
@@ -440,12 +453,16 @@ const Desk: React.FC<{
           right={
             standings && (
               <>
-                <Tap onClick={flipStandings} className="-my-3 py-3">
-                  Press for {other}
-                </Tap>
-                <span>
-                  {at + 1} of {pageCount}
-                </span>
+                {views.length > 1 && (
+                  <Tap onClick={flipStandings} className="-my-3 py-3">
+                    Press for {other}
+                  </Tap>
+                )}
+                {pageCount > 1 && (
+                  <span>
+                    {at + 1} of {pageCount}
+                  </span>
+                )}
               </>
             )
           }
@@ -458,6 +475,7 @@ const Desk: React.FC<{
             <div key={`${standView} ${at}`} className={`w-full h-full flex flex-col ${slideClass(slideDir) || "fade-in"}`}>
               {division && <DivisionTable league={standings.league} division={division} teams={teamMap} favs={favs} />}
               {conference && <ConferenceTable standings={standings} conference={conference} teams={teamMap} favs={favs} />}
+              {top25 && <Top25Table top25={top25} teams={teamMap} favs={favs} />}
             </div>
           </Swipe>
           </div>

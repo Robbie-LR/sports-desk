@@ -53,6 +53,7 @@ export const college: League = {
     { type: "ap", title: "AP Top 25" },
   ],
   note,
+  standings: { playoffSpots: 0, top25: true, pollOnly: true },
   situation: (s) => s.downDistanceText ?? "",
   seasonStats: "team",
   stats: footballStats,

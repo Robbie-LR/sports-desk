@@ -29,7 +29,7 @@ const feeds = new Map(
     new Feed(l, () => picks[l.key] ?? [], () => (open === ALL || open === l.key) && sendState(), () => pollRates(settings)),
   ]),
 );
-// NFL, college football and NHL alerts, whatever is open. See alerts.ts.
+// Each league's alerts, whatever is open. See alerts.ts.
 const watcher = (key: string, games: () => AlertGames, moments: () => AlertKind[]) =>
   new Alerts(LEAGUES.find((l) => l.key === key)!, () => picks[key] ?? [], games, moments, () => settings, () => session, () => pollRates(settings).live);
 const alerts = [
@@ -38,6 +38,7 @@ const alerts = [
   watcher("nhl", () => settings.alertNhl, () => settings.alertNhlMoments),
   watcher("nba", () => settings.alertNba, () => settings.alertNbaMoments),
   watcher("mens-college-basketball", () => settings.alertCollegeHoops, () => settings.alertNbaMoments),
+  watcher("mlb", () => settings.alertMlb, () => settings.alertMlbMoments),
 ];
 
 let open = settings.firstLeague; // a league's key, or ALL
@@ -149,6 +150,8 @@ function applySettings(saved: unknown) {
     settings.alertNba !== before.alertNba ||
     settings.alertCollegeHoops !== before.alertCollegeHoops ||
     settings.alertNbaMoments.join() !== before.alertNbaMoments.join() ||
+    settings.alertMlb !== before.alertMlb ||
+    settings.alertMlbMoments.join() !== before.alertMlbMoments.join() ||
     settings.alertMoments.join() !== before.alertMoments.join() ||
     settings.liveEvery !== before.liveEvery
   )

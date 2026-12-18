@@ -1,7 +1,7 @@
 // Keeps one league's data up to date. Only the league on the screen is running, or for All my
 // teams every league with favorites. The others keep their last data, so switching back shows
 // it right away.
-import type { Game, GameState, LeagueState, Odds, PowerPlay, StatLine, Team } from "../shared/types";
+import type { Game, GameState, LeagueState, HoopsLine, Odds, PowerPlay, StatLine, Team } from "../shared/types";
 import * as espn from "./espn";
 import type { League } from "./league";
 
@@ -57,7 +57,7 @@ export class Feed {
 
   // Things ESPN's scoreboard doesn't include, kept by game id between polls.
   private oddsById = new Map<string, { odds?: Odds; closing: boolean }>();
-  private matchupById = new Map<string, { stats: StatLine[]; powerPlay?: PowerPlay; state: GameState; at: number }>();
+  private matchupById = new Map<string, { stats: StatLine[]; powerPlay?: PowerPlay; hoops?: HoopsLine; state: GameState; at: number }>();
   private laterDays = new Map<string, { games: Game[]; at: number }>(); // by period key
   // The last win chances seen, and the latest big swing with when it came.
   private winById = new Map<string, { away: number; swing?: "away" | "home"; by?: number; at: number }>();
@@ -121,6 +121,7 @@ export class Feed {
       g.stats = m && (m.state === "pre") === (g.state === "pre") ? m.stats : [];
       // Hockey: only while the game is on, as last read.
       if (g.state === "in" && m?.state === "in" && m.powerPlay) g.powerPlay = m.powerPlay;
+      if (g.state === "in" && m?.state === "in" && m.hoops) g.hoops = m.hoops;
       if (g.win) this.markSwing(g.id, g.win);
     }
   }

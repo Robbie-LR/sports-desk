@@ -1,15 +1,18 @@
-// The standings screen (NFL, NBA, NHL): one division with its numbers, or a whole conference by
-// playoff place. The dial goes through the divisions or the conferences, a press switches
-// between the two. The columns and the playoff format are the league's:
+// The standings screen: one division with its numbers, or a whole conference by playoff place.
+// The dial goes through the divisions or the conferences, a press switches between the two.
+// The columns and the playoff format are the league's:
 //   NFL: 7 per conference by seed.
 //   NBA: 6 by seed, then 7-10 in the play-in.
 //   NHL: the top 3 of each division and 2 wild cards; the left column is the 8 who are in.
+//   MLB: 6 per league by seed: 3 division winners and 3 wild cards.
+// College basketball has a page per conference (in two columns when it is big) and the AP
+// Top 25; college football only its top poll.
 import React from "react";
-import type { StandingGroup, StandingRow, Standings, Team } from "../shared/types";
+import type { RankRow, StandingGroup, StandingRow, Standings, Team } from "../shared/types";
 import { TeamLogo } from "./ui";
 import { teamShades } from "./teamColor";
 
-export type StandingsView = "division" | "conference";
+export type StandingsView = "division" | "conference" | "top25";
 
 // Everything here is sized in pixels: Chromium 69 on the Car Thing doesn't share out a height
 // through nested flex boxes, so rows sized with flex-1 ran off the bottom of the screen.
@@ -18,8 +21,8 @@ const TABLE_HEAD = 40; // the column titles above a division
 const LEGEND = 34; // the line under a conference
 const GRID_TOP = 4;
 
-// The conferences, in the order of their divisions.
-export const conferencesOf = (s?: Standings) => (s?.divisions ?? []).map((d) => d.conference).filter((c, i, all) => all.indexOf(c) === i);
+// The conferences, in the order of their divisions. None in college, whose groups are conferences.
+export const conferencesOf = (s?: Standings) => (s?.divisions ?? []).map((d) => d.conference).filter((c, i, all) => !!c && all.indexOf(c) === i);
 
 // A conference's teams in playoff order, each with its place: the seed, or in the NHL "A1"
 // (1st in the Atlantic), "WC1" (the first wild card) and on.
@@ -60,6 +63,23 @@ const COLUMNS: Record<string, Column[]> = {
     { title: "DIFF", width: 68, value: (r) => r.diff },
     { title: "STRK", width: 62, value: (r) => r.streak },
   ],
+  mlb: [
+    { title: "W-L", width: 104, value: (r) => r.record, big: true },
+    { title: "PCT", width: 70, value: (r) => r.pct },
+    { title: "GB", width: 58, value: (r) => r.gb },
+    { title: "HOME", width: 74, value: (r) => r.home ?? "" },
+    { title: "L10", width: 60, value: (r) => r.last10 ?? "" },
+    { title: "DIFF", width: 64, value: (r) => r.diff },
+    { title: "STRK", width: 58, value: (r) => r.streak },
+  ],
+  "mens-college-basketball": [
+    { title: "CONF", width: 88, value: (r) => r.conf, big: true },
+    { title: "W-L", width: 92, value: (r) => r.record, big: true },
+    { title: "PCT", width: 70, value: (r) => r.pct },
+    { title: "HOME", width: 74, value: (r) => r.home ?? "" },
+    { title: "AWAY", width: 74, value: (r) => r.road ?? "" },
+    { title: "STRK", width: 60, value: (r) => r.streak },
+  ],
   nhl: [
     { title: "GP", width: 50, value: (r) => r.gp ?? "" },
     { title: "W-L-OT", width: 126, value: (r) => r.record, big: true },
@@ -72,7 +92,12 @@ const COLUMNS: Record<string, Column[]> = {
 };
 const columnsOf = (league: string) => COLUMNS[league] ?? COLUMNS.nfl;
 
+// The most rows a division gets in one column; a bigger group (a college conference of up to
+// 18) is split in two.
+const ONE_COLUMN = 9;
+
 export const DivisionTable: React.FC<{ league: string; division: StandingGroup; teams: Map<string, Team>; favs: Set<string> }> = ({ league, division, teams, favs }) => {
+  if (division.rows.length > ONE_COLUMN) return <BigGroupTable division={division} teams={teams} favs={favs} />;
   const columns = columnsOf(league);
   const height = Math.floor((STANDINGS_HEIGHT - TABLE_HEAD) / Math.max(1, division.rows.length));
   // The NHL's divisions have 8 teams: rows of 47px, so a smaller logo and one line of text.
@@ -117,7 +142,89 @@ export const DivisionTable: React.FC<{ league: string; division: StandingGroup; 
   );
 };
 
+// A college conference too big for one column: two, with the conference record, the overall
+// record and the streak.
+const BigGroupTable: React.FC<{ division: StandingGroup; teams: Map<string, Team>; favs: Set<string> }> = ({ division, teams, favs }) => {
+  const half = Math.ceil(division.rows.length / 2);
+  const height = Math.floor((STANDINGS_HEIGHT - TABLE_HEAD) / half);
+  const head = (key: string) => (
+    <div key={key} className="pl-4 pr-3 flex items-center text-[18px] text-mute">
+      <span className="flex-1">Team</span>
+      <span className="w-[64px] text-center">CONF</span>
+      <span className="w-[72px] text-center">W-L</span>
+      <span className="w-[46px] text-center">STRK</span>
+    </div>
+  );
+  return (
+    <div className="flex flex-col" style={{ height: STANDINGS_HEIGHT }}>
+      <div className="shrink-0 grid border-b border-line" style={{ height: TABLE_HEAD, gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+        {[head("a"), head("b")]}
+      </div>
+      <div
+        className="shrink-0 grid overflow-hidden"
+        style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gridTemplateRows: `repeat(${half}, ${height}px)`, gridAutoFlow: "column" }}
+      >
+        {division.rows.map((r, i) => {
+          const team = teams.get(r.abbr);
+          return (
+            <div key={r.abbr} className="pl-4 pr-3 flex items-center border-b border-line" style={favoriteStyle(team, favs.has(r.abbr))}>
+              <span className="w-[28px] shrink-0 text-[19px] text-mute">{i + 1}</span>
+              <TeamLogo team={team} abbr={r.abbr} size={30} />
+              <span className="ml-2 flex-1 min-w-0 text-[22px] font-bold whitespace-nowrap overflow-hidden">{r.abbr}</span>
+              <span className="w-[64px] shrink-0 text-center text-[22px] font-bold">{r.conf || "-"}</span>
+              <span className="w-[72px] shrink-0 text-center text-[20px] text-white/90">{r.record}</span>
+              <span className="w-[46px] shrink-0 text-center text-[18px] text-white/75">{r.streak}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+// College's top poll in three columns, with how far each team moved since the last one.
+export const Top25Table: React.FC<{ top25: NonNullable<Standings["top25"]>; teams: Map<string, Team>; favs: Set<string> }> = ({ top25, teams, favs }) => {
+  const per = Math.ceil(top25.rows.length / 3);
+  const move = (r: RankRow) => {
+    if (!r.previous) return <span className="text-[16px] text-mute">NEW</span>;
+    const by = r.previous - r.rank;
+    if (!by) return <span className="text-mute">-</span>;
+    return <span className={by > 0 ? "text-live" : "text-[#ff6b6b]"}>{by > 0 ? `▲${by}` : `▼${-by}`}</span>;
+  };
+  return (
+    <div className="flex flex-col" style={{ height: STANDINGS_HEIGHT }}>
+      <div
+        className="shrink-0 grid overflow-hidden"
+        style={{
+          height: STANDINGS_HEIGHT - LEGEND,
+          paddingTop: GRID_TOP,
+          gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+          gridTemplateRows: `repeat(${per}, ${Math.floor((STANDINGS_HEIGHT - LEGEND - GRID_TOP) / Math.max(1, per))}px)`,
+          gridAutoFlow: "column",
+        }}
+      >
+        {top25.rows.map((r) => {
+          const team = teams.get(r.abbr);
+          return (
+            <div key={r.abbr} className="pl-3 pr-3 flex items-center text-[20px]" style={favoriteStyle(team, favs.has(r.abbr))}>
+              <span className="w-[30px] shrink-0 text-mute">{r.rank}</span>
+              <TeamLogo team={team} abbr={r.abbr} size={28} />
+              <span className="ml-2 w-[70px] shrink-0 text-[21px] font-bold whitespace-nowrap overflow-hidden">{r.abbr}</span>
+              <span className="w-[58px] shrink-0 whitespace-nowrap">{r.record}</span>
+              <span className="flex-1 text-right text-[17px] whitespace-nowrap">{move(r)}</span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="shrink-0 pl-4 pr-3 flex items-center text-[17px] text-mute whitespace-nowrap overflow-hidden" style={{ height: LEGEND }}>
+        Arrows: places moved since the last {top25.title}. NEW: not ranked last time.
+      </div>
+    </div>
+  );
+};
+
 const LEGENDS: Record<string, (s: Standings) => string> = {
+  mlb: (s) => `Top ${s.playoffSpots} make the playoffs: 3 division winners, then 3 wild cards. Div: won the division. Bye: top 2.`,
   nfl: (s) => `Top ${s.playoffSpots} make the playoffs. Div: won the division. In: clinched a spot. Bye: first-round bye.`,
   nba: (s) => `Top ${s.playoffSpots} make the playoffs, ${s.playoffSpots + 1}-${s.playIn} play in for the last spots. In: clinched a spot.`,
   nhl: () => "Left: in the playoffs, the top 3 of each division and 2 wild cards (WC). Right: chasing a wild card.",

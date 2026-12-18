@@ -22,11 +22,13 @@ export type Settings = {
   alertNba: AlertGames;
   alertNbaMoments: AlertKind[]; // also college basketball's
   alertCollegeHoops: AlertGames;
+  alertMlb: AlertGames;
+  alertMlbMoments: AlertKind[];
   alertStyle: AlertStyle;
   alertSeconds: string;
 };
 
-type Single = Exclude<keyof Settings, "alertMoments" | "alertNhlMoments" | "alertNbaMoments">;
+type Single = Exclude<keyof Settings, "alertMoments" | "alertNhlMoments" | "alertNbaMoments" | "alertMlbMoments">;
 
 // How often ESPN is asked for the scores, in milliseconds.
 export const pollRates = (s: Settings) => ({ live: Number(s.liveEvery) * 1000, idle: Number(s.idleEvery) * 60_000 });
@@ -165,6 +167,19 @@ const FORM = {
       { label: "Off", value: "off" },
     ],
   },
+  alertMlb: {
+    id: "alertMlb",
+    version: "1",
+    type: SETTING_TYPES.SELECT,
+    label: "MLB alerts",
+    description: "Runs, home runs, a no-hitter late in a game, extra innings and the final score, with the look and length chosen above.",
+    value: "mine",
+    options: [
+      { label: "For my MLB teams' games", value: "mine" },
+      { label: "For every MLB game", value: "all" },
+      { label: "Off", value: "off" },
+    ],
+  },
   alertStyle: {
     id: "alertStyle",
     version: "1",
@@ -241,6 +256,22 @@ const NBA_MOMENTS = {
   ],
 };
 
+const MLB_MOMENTS = {
+  id: "alertMlbMoments",
+  version: "1",
+  type: SETTING_TYPES.MULTISELECT,
+  label: "What to alert on in MLB",
+  description: "The moments that get an alert in baseball. Runs covers home runs and lead changes too; tick those alone for fewer alerts.",
+  value: ["score", "nohit", "quarter"] as AlertKind[],
+  options: [
+    { label: "Every run", value: "score" },
+    { label: "Home runs", value: "homer" },
+    { label: "Go-ahead and tying runs", value: "lead" },
+    { label: "A no-hitter or perfect game after the 7th and 8th", value: "nohit" },
+    { label: "Extra innings and the final score", value: "quarter" },
+  ],
+};
+
 // Ticked boxes in the form's order; unticking all of them is allowed: no alerts.
 const ticked = (list: { value: AlertKind[]; options: { value: string }[] }, picked: unknown) =>
   Array.isArray(picked) ? list.options.map((o) => o.value as AlertKind).filter((k) => picked.includes(k)) : list.value;
@@ -267,6 +298,8 @@ export function readSettings(saved: any): Settings {
     alertNba: value("alertNba"),
     alertNbaMoments: ticked(NBA_MOMENTS, saved?.alertNbaMoments?.value),
     alertCollegeHoops: value("alertCollegeHoops"),
+    alertMlb: value("alertMlb"),
+    alertMlbMoments: ticked(MLB_MOMENTS, saved?.alertMlbMoments?.value),
   };
 }
 
@@ -278,6 +311,7 @@ export function publishSettings(now: Settings) {
     if (key === "alertCollege") form.alertMoments = { ...MOMENTS, value: now.alertMoments }; // listed under it
     if (key === "alertNhl") form.alertNhlMoments = { ...NHL_MOMENTS, value: now.alertNhlMoments };
     if (key === "alertCollegeHoops") form.alertNbaMoments = { ...NBA_MOMENTS, value: now.alertNbaMoments };
+    if (key === "alertMlb") form.alertMlbMoments = { ...MLB_MOMENTS, value: now.alertMlbMoments };
   }
   void DeskThing.initSettings(form as unknown as AppSettings);
 }
