@@ -1,10 +1,10 @@
 {
-  "id": "nfldesk",
+  "id": "sportsdesk",
   "isWebApp": true,
   "requires": [],
   "label": "Sports Desk",
-  "version": "1.6.5",
-  "version_code": 37,
+  "version": "1.7.0",
+  "version_code": 38,
   "compatible_server": [11],
   "compatible_client": [11],
   "description": "Live scores, odds, league leaders and random stats for your favorite NFL, NBA, NHL, MLB and college football and basketball teams, league by league or all together. Data from ESPN's public site API.",

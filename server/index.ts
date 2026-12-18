@@ -77,10 +77,15 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => ty
 // are saved picks: treating those as "no favorites" would open the team picker and could
 // overwrite them with an empty list.
 async function loadPicks(): Promise<void> {
-  const data = (await DeskThing.getData()) as any;
+  let data = (await DeskThing.getData()) as any;
   if (!running || picksReady) return;
-  if (data === null) {
-    const saved = readSaved();
+  const saved = data === null || !(data?.picks || data?.favorites) ? readSaved() : undefined;
+  if (saved?.from === "nfldesk") {
+    // First start under the new id: take the old app's teams and save them as this app's.
+    console.log("[Sports Desk] copying the teams saved by the old nfldesk app");
+    data = saved.data;
+    DeskThing.saveData({ picks: data?.picks ?? { nfl: data?.favorites } } as any);
+  } else if (data === null) {
     if (!saved || saved.data?.picks || saved.data?.favorites) {
       setTimeout(async () => {
         await loadPicks();

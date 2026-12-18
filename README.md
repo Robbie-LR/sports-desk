@@ -31,4 +31,4 @@ It then shows up in the list of leagues and in the settings.
 
 `npm install`, then `npm run build`. The result is in `dist/`.
 
-The app's id is still `nfldesk`, from when it was NFL Desk. DeskThing keeps the picked teams under that id, so don't change it.
+The app's id is `sportsdesk` since 1.7.0. Up to 1.6.5 it was `nfldesk`, from when it was NFL Desk. DeskThing keeps an app's saved data under its id, so a new id is a new app to it: until `sportsdesk` has teams of its own, it copies the teams and settings saved under `nfldesk` once (`server/saved.ts` and `loadPicks` in `server/index.ts`). The old app then has to be uninstalled in DeskThing, or both run. DeskThing shows an app's icon only from `deskthing/icons/<id>.svg`.
