@@ -215,7 +215,7 @@ export class Feed {
     const ended = finals !== this.finals && this.finals >= 0;
     this.finals = finals;
     try {
-      this.state.standings = { ...(await espn.standingsTable(this.league, this.teams)), updatedText: clockText() };
+      this.state.standings = { ...(await espn.standingsTable(this.league, this.teams, this.favorites())), updatedText: clockText() };
       this.nextStandings = now + (ended ? STANDINGS_RETRY_MS * 2 : STANDINGS_EVERY_MS);
       this.changed();
     } catch (err) {

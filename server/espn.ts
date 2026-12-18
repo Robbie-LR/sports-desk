@@ -1,7 +1,7 @@
 // Reads one league's data from ESPN's public site API and trims it to the shapes in
 // shared/types.ts. The API is free and keyless but UNOFFICIAL and undocumented, so
 // everything that knows its formats lives in this file, schedule.ts and leagues/.
-import type { DivisionOdds, Game, GameState, LeaderList, Diamond, HoopsLine, Odds, OddsEntry, OddsList, PowerPlay, SeasonOdds, SideStat, RankRow, StandingGroup, StandingRow, Standings, StatLine, Team, TeamGroup } from "../shared/types";
+import type { DivisionOdds, Game, GameState, LeaderList, Diamond, HoopsLine, Odds, OddsEntry, OddsList, PowerPlay, SeasonOdds, SideStat, Chances, Race, RankRow, StandingGroup, StandingRow, Standings, StatLine, Team, TeamGroup } from "../shared/types";
 import type { League, LeaderDef, StatDef, TopPlayer } from "./league";
 import type { When } from "./schedule";
 import { gameTime, powerPlayAt } from "./powerplay";
@@ -749,8 +749,15 @@ export async function seasonOdds(l: League, season: number, teams: Team[]): Prom
 
 // By division, best first. ESPN lists a division's teams in no order, but numbers every team
 // by its place in the conference, after the tiebreakers, which also puts a division in order.
-export async function standingsTable(l: League, teams: Team[]): Promise<Omit<Standings, "updatedText">> {
-  const [table, top25] = await Promise.all([l.standings?.pollOnly ? undefined : standings(l), l.standings?.top25 ? topPoll(l) : undefined]);
+export async function standingsTable(l: League, teams: Team[], favorites: string[] = []): Promise<Omit<Standings, "updatedText">> {
+  const withChances = !!l.standings?.chances;
+  const [table, top25, chances, races] = await Promise.all([
+    l.standings?.pollOnly ? undefined : standings(l),
+    l.standings?.top25 ? topPoll(l) : undefined,
+    // Extras: if ESPN fails them, the standings still come.
+    withChances ? playoffChances(l, teams).catch(() => undefined) : undefined,
+    withChances ? Promise.all(favorites.map((abbr) => raceOf(l, teams, abbr).catch(() => undefined))) : undefined,
+  ]);
   const clinched = l.odds.clinched;
   const divisions: StandingGroup[] = [];
   for (const conference of table?.children ?? []) {
@@ -796,7 +803,49 @@ export async function standingsTable(l: League, teams: Team[]): Promise<Omit<Sta
     }
   }
   const playIn = l.standings?.playIn;
-  return { league: l.key, divisions, playoffSpots: l.standings?.playoffSpots ?? 0, ...(playIn ? { playIn } : undefined), ...(top25 ? { top25 } : undefined) };
+  const raced = (races ?? []).filter((r): r is Race => !!r);
+  return {
+    league: l.key,
+    divisions,
+    playoffSpots: l.standings?.playoffSpots ?? 0,
+    ...(playIn ? { playIn } : undefined),
+    ...(top25 ? { top25 } : undefined),
+    ...(chances ? { chances } : undefined),
+    ...(raced.length ? { races: raced } : undefined),
+  };
+}
+
+// NFL: ESPN's FPI chances for every team, from its season simulations.
+async function playoffChances(l: League, teams: Team[]): Promise<Record<string, Chances>> {
+  const { year } = (await getJson(core(l))).season;
+  const data = await getJson(`${core(l)}/seasons/${year}/powerindex?limit=40`);
+  const out: Record<string, Chances> = {};
+  for (const item of data?.items ?? []) {
+    const abbr = teams.find((t) => t.id === idIn(item.team?.$ref, "teams"))?.abbr;
+    if (!abbr) continue;
+    const p = (name: string) => {
+      const v = Number((item.predictives ?? []).find((x: any) => x.name === name)?.value);
+      return isFinite(v) ? Math.round(v * 10) / 10 : NaN; // already in percent: 0.6 is 0.6%
+    };
+    out[abbr] = { playoffs: p("probmakeplayoffs"), division: p("probwindiv"), divRound: p("probmakedivplayoffs"), confGame: p("probmakeconfchamp"), superBowl: p("probmaketitlegame"), title: p("probwintitle") };
+  }
+  return out;
+}
+
+// NFL: a team's games left in the regular season.
+async function raceOf(l: League, teams: Team[], abbr: string): Promise<Race | undefined> {
+  const team = teams.find((t) => t.abbr === abbr);
+  if (!team) return undefined;
+  const data = await getJson(`${site(l)}/teams/${team.id}/schedule?seasontype=2`);
+  const left = (data?.events ?? [])
+    .filter((ev: any) => ev.competitions?.[0]?.status?.type?.state === "pre")
+    .map((ev: any) => {
+      const comp = ev.competitions[0];
+      const them = (comp.competitors ?? []).find((c: any) => String(c.team?.id) !== team.id);
+      const us = (comp.competitors ?? []).find((c: any) => String(c.team?.id) === team.id);
+      return { opp: renamed(l, them?.team?.abbreviation), home: us?.homeAway === "home", day: startText(l, ev.date, comp.timeValid !== false).day };
+    });
+  return { abbr, left };
 }
 
 // College: the first of the league's polls that has teams (football's CFP rankings only come

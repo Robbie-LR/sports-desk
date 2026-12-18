@@ -8,11 +8,15 @@
 // College basketball has a page per conference (in two columns when it is big) and the AP
 // Top 25; college football only its top poll.
 import React from "react";
-import type { RankRow, StandingGroup, StandingRow, Standings, Team } from "../shared/types";
+import type { Race, RankRow, StandingGroup, StandingRow, Standings, Team } from "../shared/types";
 import { TeamLogo } from "./ui";
 import { teamShades } from "./teamColor";
 
-export type StandingsView = "division" | "conference" | "top25";
+export type StandingsView = "division" | "conference" | "top25" | "race";
+
+// A chance in percent as shown: "100%", ">99%", "87%", "<1%", "0%".
+export const chanceText = (n: number | undefined) =>
+  n === undefined || !isFinite(n) ? "-" : n >= 100 ? "100%" : n > 99 ? ">99%" : n >= 1 ? `${Math.round(n)}%` : n > 0 ? "<1%" : "0%";
 
 // Everything here is sized in pixels: Chromium 69 on the Car Thing doesn't share out a height
 // through nested flex boxes, so rows sized with flex-1 ran off the bottom of the screen.
@@ -223,9 +227,69 @@ export const Top25Table: React.FC<{ top25: NonNullable<Standings["top25"]>; team
   );
 };
 
+// NFL: one favorite's playoff race. Left, ESPN's chances round by round; right, its place now
+// and the games it has left, with each opponent's record and its own chance.
+export const RaceTable: React.FC<{ standings: Standings; race: Race; teams: Map<string, Team> }> = ({ standings, race, teams }) => {
+  const c = standings.chances?.[race.abbr];
+  const division = standings.divisions.find((d) => d.rows.some((r) => r.abbr === race.abbr));
+  const row = division?.rows.find((r) => r.abbr === race.abbr);
+  const conf = division?.conference ?? "";
+  const rowOf = (abbr: string) => standings.divisions.flatMap((d) => d.rows).find((r) => r.abbr === abbr);
+  const steps: [string, number | undefined][] = [
+    ["Make the playoffs", c?.playoffs],
+    [`Win the ${division?.name ?? "division"}`, c?.division],
+    ["Reach the divisional round", c?.divRound],
+    [`Reach the ${conf} title game`, c?.confGame],
+    ["Reach the Super Bowl", c?.superBowl],
+    ["Win the Super Bowl", c?.title],
+  ];
+  const stepHeight = Math.floor((STANDINGS_HEIGHT - 16) / steps.length);
+  const games = race.left.slice(0, 4);
+  const seed = row?.seed ? `${row.seed}${["th", "st", "nd", "rd"][row.seed] ?? "th"} seed in the ${conf}` : "";
+  return (
+    <div className="flex" style={{ height: STANDINGS_HEIGHT }}>
+      <div className="w-[400px] shrink-0 pl-6 pr-5 pt-2 border-r border-line">
+        {steps.map(([label, n]) => (
+          <div key={label} className="flex flex-col justify-center" style={{ height: stepHeight }}>
+            <div className="flex items-baseline justify-between">
+              <span className="text-[21px] text-white/85 whitespace-nowrap">{label}</span>
+              <span className="text-[30px] leading-[34px] font-bold">{chanceText(n)}</span>
+            </div>
+            <div className="mt-[4px] h-[6px] rounded-full bg-white/15 overflow-hidden">
+              <div className="h-full rounded-full bg-white/85" style={{ width: `${Math.max(0, Math.min(100, n ?? 0))}%` }} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="flex-1 min-w-0 pl-5 pr-3 pt-3 flex flex-col">
+        <div className="text-[22px] leading-[28px] font-bold whitespace-nowrap">{[row?.record, seed].filter(Boolean).join(" · ")}</div>
+        <div className="mt-2 mb-1 text-[18px] text-mute">{games.length ? "Left to play · their record and chance" : "No regular-season games left"}</div>
+        {games.map((g) => {
+          const opp = rowOf(g.opp);
+          return (
+            <div key={g.day + g.opp} className="flex items-center border-b border-line" style={{ height: 76 }}>
+              <div className="w-[96px] shrink-0 text-[18px] leading-[22px] text-white/80">
+                <div>{g.day}</div>
+                <div>{g.home ? "Home" : "Away"}</div>
+              </div>
+              <TeamLogo team={teams.get(g.opp)} abbr={g.opp} size={40} />
+              <span className="ml-3 w-[70px] shrink-0 text-[25px] font-bold">{g.opp}</span>
+              <span className="w-[66px] shrink-0 text-[20px] text-white/90">{opp?.record ?? ""}</span>
+              <span className="flex-1 text-right text-[22px] font-bold">{chanceText(standings.chances?.[g.opp]?.playoffs)}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 const LEGENDS: Record<string, (s: Standings) => string> = {
   mlb: (s) => `Top ${s.playoffSpots} make the playoffs: 3 division winners, then 3 wild cards. Div: won the division. Bye: top 2.`,
-  nfl: (s) => `Top ${s.playoffSpots} make the playoffs. Div: won the division. In: clinched a spot. Bye: first-round bye.`,
+  nfl: (s) =>
+    s.chances
+      ? `Top ${s.playoffSpots} make the playoffs. %: ESPN's chance of making them. Div: won the division. Bye: first-round bye.`
+      : `Top ${s.playoffSpots} make the playoffs. Div: won the division. In: clinched a spot. Bye: first-round bye.`,
   nba: (s) => `Top ${s.playoffSpots} make the playoffs, ${s.playoffSpots + 1}-${s.playIn} play in for the last spots. In: clinched a spot.`,
   nhl: () => "Left: in the playoffs, the top 3 of each division and 2 wild cards (WC). Right: chasing a wild card.",
 };
@@ -261,7 +325,14 @@ export const ConferenceTable: React.FC<{ standings: Standings; conference: strin
               <span className="ml-3 w-[68px] shrink-0 text-[24px] font-bold">{r.abbr}</span>
               <span className={`${nhl ? "w-[80px] text-[20px]" : "w-[86px]"} shrink-0 font-bold`}>{r.record}</span>
               {nhl && <span className="w-[44px] shrink-0 font-bold">{r.points}</span>}
-              <span className="w-[56px] shrink-0 text-[19px] text-white/75">{r.streak}</span>
+              {/* NFL: the chance of making the playoffs instead of the streak. */}
+              {standings.chances ? (
+                <span className={`w-[64px] shrink-0 text-[20px] font-bold ${(standings.chances[r.abbr]?.playoffs ?? 0) < 1 ? "text-mute" : ""}`}>
+                  {chanceText(standings.chances[r.abbr]?.playoffs)}
+                </span>
+              ) : (
+                <span className="w-[56px] shrink-0 text-[19px] text-white/75">{r.streak}</span>
+              )}
               {short && (
                 <span className={`!ml-auto px-2 rounded-md text-[16px] leading-[24px] ${r.clinched === "out" ? "bg-white/10 text-mute" : "bg-white/20"}`}>{short}</span>
               )}

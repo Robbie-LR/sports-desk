@@ -175,6 +175,12 @@ export type StandingRow = {
 // A division, best team first.
 export type StandingGroup = { name: string; conference: string; rows: StandingRow[] }; // college: conference ""
 
+// NFL: ESPN's chances (FPI), in percent: to make the playoffs, win the division, reach the
+// divisional round, the conference title game and the Super Bowl, and win it.
+export type Chances = { playoffs: number; division: number; divRound: number; confGame: number; superBowl: number; title: number };
+// NFL: a favorite's games left in the regular season.
+export type Race = { abbr: string; left: { opp: string; home: boolean; day: string }[] };
+
 // College: a team in the top poll. `previous` is its rank last week, 0 if it wasn't ranked.
 export type RankRow = { rank: number; abbr: string; record: string; previous: number };
 
@@ -184,6 +190,8 @@ export type Standings = {
   playoffSpots: number; // per conference; in the NHL, 3 per division and 2 wild cards
   playIn?: number; // NBA: the last seed in the play-in
   top25?: { title: string; rows: RankRow[] }; // college: the top poll
+  chances?: Record<string, Chances>; // NFL, by team
+  races?: Race[]; // NFL: the favorites', in the order they were picked
   updatedText: string;
 };
 

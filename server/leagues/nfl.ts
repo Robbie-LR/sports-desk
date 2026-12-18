@@ -93,5 +93,5 @@ export const nfl: League = {
     // z or * = won the division, x or y = in the playoffs, e = out of them.
     clinched: { division: /[z*]/, playoffs: /[xy]/, out: /^e$/ },
   },
-  standings: { playoffSpots: 7 },
+  standings: { playoffSpots: 7, chances: true }, // with ESPN's playoff chances and the favorites' races
 };

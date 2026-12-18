@@ -17,7 +17,7 @@ import { type DeskState, type Game, MSG, type Team } from "../shared/types";
 import { fitSize, textWidth } from "./fit";
 import { GameRow, GroupTiles, Header, LeagueLogo, LeagueTiles, Poll, ScoreLine, Shell, Swipe, TEAM_ROTATE_MS, Tap, TeamLogo, TeamPanel, clamp, slideClass, wrap } from "./ui";
 import { OddsOverviewRow, OddsPageView, oddsPages, oddsRows } from "./odds";
-import { ConferenceTable, DivisionTable, STANDINGS_HEIGHT, type StandingsView, Top25Table, conferencesOf } from "./standings";
+import { ConferenceTable, DivisionTable, RaceTable, STANDINGS_HEIGHT, type StandingsView, Top25Table, conferencesOf } from "./standings";
 import { teamShades } from "./teamColor";
 import { type HwAction, useHardware } from "./useHardware";
 
@@ -97,6 +97,8 @@ const Desk: React.FC<{
   const standings = desk.standings;
   const divisions = standings?.divisions ?? [];
   const conferences = useMemo(() => conferencesOf(standings), [standings]);
+  // NFL: the favorites' playoff races, in the order they were picked.
+  const races = useMemo(() => (standings?.races ?? []).filter((r) => favorites.includes(r.abbr)).sort((a, b) => favorites.indexOf(a.abbr) - favorites.indexOf(b.abbr)), [standings, favorites]);
   const places = useMemo(() => placesOf(standings), [standings]);
   // Of these divisions, the index of the one holding the earliest-picked favorite, or -1.
   // `first`: teams to look for before the favorites, such as those of the game in view.
@@ -112,10 +114,11 @@ const Desk: React.FC<{
   );
   // The standings' views that this league has, in the order a press goes through them.
   const views = useMemo(
-    () => [divisions.length ? "division" : "", conferences.length ? "conference" : "", standings?.top25 ? "top25" : ""].filter(Boolean) as StandingsView[],
-    [divisions.length, conferences.length, standings?.top25],
+    () =>
+      [divisions.length ? "division" : "", conferences.length ? "conference" : "", standings?.top25 ? "top25" : "", races.length ? "race" : ""].filter(Boolean) as StandingsView[],
+    [divisions.length, conferences.length, standings?.top25, races.length],
   );
-  const pageCount = standView === "division" ? divisions.length : standView === "conference" ? conferences.length : 1;
+  const pageCount = standView === "division" ? divisions.length : standView === "conference" ? conferences.length : standView === "race" ? races.length : 1;
   const oPages = useMemo(() => oddsPages(oRows, favorites), [oRows, favorites]);
 
   const slides = useMemo(() => slidesOf(desk, favorites), [desk, favorites]);
@@ -274,6 +277,11 @@ const Desk: React.FC<{
       setListIdx(mine >= 0 ? mine : inIt[0]?.i ?? 0);
     } else if (nextView === "division") {
       setListIdx(Math.max(0, firstFavDivision(divisions.map((d, i) => ({ d, i })))));
+    } else if (nextView === "race") {
+      // The race of a favorite in the conference on screen, if there is one.
+      const conference = conferences[clamp(listIdx, conferences.length)];
+      const i = races.findIndex((r) => divisions.some((d) => d.conference === conference && d.rows.some((x) => x.abbr === r.abbr)));
+      setListIdx(Math.max(0, i));
     } else setListIdx(0);
     setStandView(nextView);
     setSlideDir(0);
@@ -443,9 +451,19 @@ const Desk: React.FC<{
     const division = standView === "division" ? divisions[at] : undefined;
     const conference = standView === "conference" ? conferences[at] : undefined;
     const top25 = standView === "top25" ? standings?.top25 : undefined;
-    const title = division ? division.name : conference ? `${conference} playoff picture` : top25 ? top25.title : "Standings";
+    const race = standView === "race" ? races[at] : undefined;
+    const raceName = race && (teamMap.get(race.abbr)?.short ?? race.abbr);
+    const title = division ? division.name : conference ? `${conference} playoff picture` : top25 ? top25.title : race ? `${raceName} playoff race` : "Standings";
     const other =
-      nextView === "conference" ? `the ${division?.conference}` : nextView === "top25" ? "the Top 25" : nextView === "division" ? (conferences.length ? "divisions" : "conferences") : "";
+      nextView === "conference"
+        ? `the ${division?.conference}`
+        : nextView === "top25"
+          ? "the Top 25"
+          : nextView === "race"
+            ? races.length > 1 ? "your teams" : "your team"
+            : nextView === "division"
+              ? conferences.length ? "divisions" : "conferences"
+              : "";
     return (
       <Shell>
         <Header
@@ -476,6 +494,7 @@ const Desk: React.FC<{
               {division && <DivisionTable league={standings.league} division={division} teams={teamMap} favs={favs} />}
               {conference && <ConferenceTable standings={standings} conference={conference} teams={teamMap} favs={favs} />}
               {top25 && <Top25Table top25={top25} teams={teamMap} favs={favs} />}
+              {race && <RaceTable standings={standings} race={race} teams={teamMap} />}
             </div>
           </Swipe>
           </div>

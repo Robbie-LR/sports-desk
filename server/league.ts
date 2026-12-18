@@ -30,7 +30,7 @@ export type League = {
   // The standings screen, by division: how many teams per conference make the playoffs, and in
   // the NBA the last seed in the play-in. College: `top25` adds the top poll as a page, and
   // `pollOnly` leaves out the conferences (football has too many with too few games).
-  standings?: { playoffSpots: number; playIn?: number; top25?: boolean; pollOnly?: boolean };
+  standings?: { playoffSpots: number; playIn?: number; top25?: boolean; pollOnly?: boolean; chances?: boolean };
 };
 
 // "East 1st Round, Game 1" for ESPN's "East 1st Round - Game 1", in leagues that play a series.
