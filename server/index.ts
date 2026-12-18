@@ -37,6 +37,7 @@ const alerts = [
   watcher("college-football", () => settings.alertCollege, () => settings.alertMoments),
   watcher("nhl", () => settings.alertNhl, () => settings.alertNhlMoments),
   watcher("nba", () => settings.alertNba, () => settings.alertNbaMoments),
+  watcher("mens-college-basketball", () => settings.alertCollegeHoops, () => settings.alertNbaMoments),
 ];
 
 let open = settings.firstLeague; // a league's key, or ALL
@@ -146,6 +147,7 @@ function applySettings(saved: unknown) {
     settings.alertNhl !== before.alertNhl ||
     settings.alertNhlMoments.join() !== before.alertNhlMoments.join() ||
     settings.alertNba !== before.alertNba ||
+    settings.alertCollegeHoops !== before.alertCollegeHoops ||
     settings.alertNbaMoments.join() !== before.alertNbaMoments.join() ||
     settings.alertMoments.join() !== before.alertMoments.join() ||
     settings.liveEvery !== before.liveEvery

@@ -1,5 +1,5 @@
-// NFL, college football and NHL alerts: a score, a turnover, a fumble, a power play or the end
-// of a quarter or period, sent to the Car Thing as it happens. One of these per league keeps
+// Football, NHL and basketball alerts: a score, a turnover, a fumble, a power play, a run, a
+// close finish or the end of a quarter or period, sent to the Car Thing as it happens. One of these per league keeps
 // its own watch on the live games, apart from the feeds, so alerts come whatever league or
 // screen is open. ESPN writes college
 // plays a little differently ("#6 D.Alston", "recovered by TULSA"); judge() reads both.
@@ -334,7 +334,17 @@ const secondsLeft = (clock: string) => {
   const m = clock.match(/^(\d+):(\d\d)/);
   return m ? Number(m[1]) * 60 + Number(m[2]) : Number(clock);
 };
-const hoopsClock = (play: espn.Play) => `${play.clock} · ${ordinal(play.period)}`;
+// The NBA plays four quarters, college two halves; after them, overtimes.
+export const regulationOf = (l: Pick<League, "key">) => (l.key === "mens-college-basketball" ? 2 : 4);
+const hoopsPeriod = (period: number, regulation: number) =>
+  period > regulation
+    ? period === regulation + 1
+      ? "OT"
+      : `${period - regulation}OT`
+    : regulation === 2
+      ? `${period === 1 ? "1st" : "2nd"} half`
+      : ordinal(period);
+const hoopsClock = (play: espn.Play, regulation: number) => `${play.clock} · ${hoopsPeriod(play.period, regulation)}`;
 
 // "Jayson Tatum makes 26-foot three point jumper (Derrick White assists)" to
 // "J.Tatum 26-ft 3-pointer, from White".
@@ -368,22 +378,32 @@ export function judgeBasketball(
   before: Before,
   hoops: Hoops,
   moments: AlertKind[] = ["lead", "run", "close", "quarter"],
+  regulation = 4, // periods before overtime: 4 quarters, or 2 halves in college
 ): Omit<Alert, "session" | "style" | "seconds" | "away" | "home"> | undefined {
   const { type } = play;
   const matchup = `${game.away.abbr} at ${game.home.abbr}`;
   const found: Omit<Alert, "session" | "style" | "seconds" | "away" | "home">[] = [];
   if (/^End (?:of )?Game|^Game End/i.test(type)) {
-    const title = play.period >= 5 ? `Final in ${ordinal(play.period)}` : "Final";
+    const title = play.period > regulation ? `Final in ${hoopsPeriod(play.period, regulation)}` : "Final";
     found.push({ id: play.id, kinds: ["quarter"], big: false, title, detail: matchup, clock: "" });
   } else if (/^End Period|^End of Period/i.test(type)) {
     const tied = play.away === play.home;
-    // After the 4th or an overtime, a decided game ends right after: the final says it.
+    // After regulation or an overtime, a decided game ends right after: the final says it.
+    const half = regulation / 2;
     const title =
-      play.period === 2 ? "Halftime" : play.period < 4 ? `End of the ${ordinal(play.period)}` : !tied ? "" : play.period === 4 ? "End of regulation" : `End of ${ordinal(play.period)}`;
+      play.period === half
+        ? "Halftime"
+        : play.period < regulation
+          ? `End of the ${ordinal(play.period)}`
+          : !tied
+            ? ""
+            : play.period === regulation
+              ? "End of regulation"
+              : `End of ${hoopsPeriod(play.period, regulation)}`;
     if (title) found.push({ id: play.id, kinds: ["quarter"], big: false, title, detail: matchup, clock: "" });
   }
 
-  const late = play.period >= 4 && /^\d/.test(play.clock) && secondsLeft(play.clock) <= LATE_SECONDS && !/^End/i.test(type);
+  const late = play.period >= regulation && /^\d/.test(play.clock) && secondsLeft(play.clock) <= LATE_SECONDS && !/^End/i.test(type);
   const margin = play.away - play.home;
   const points = play.scoring ? play.away + play.home - before.away - before.home : 0;
   if (points > 0) {
@@ -392,11 +412,12 @@ export function judgeBasketball(
     if (hoops.side === side) hoops.run += points;
     else Object.assign(hoops, { side, run: points, told: false });
     const was = before.away - before.home;
+    const one = regulation === 2; // college names are one school ("Texas takes"), NBA ones a team of players ("Celtics take")
     if (late && team) {
       if (margin !== 0 && Math.sign(margin) !== Math.sign(was))
-        found.push({ id: play.id, kinds: ["lead"], big: true, title: `${team.short} take the lead`, detail: shotDetail(play.text), team, clock: hoopsClock(play) });
+        found.push({ id: play.id, kinds: ["lead"], big: true, title: `${team.short} ${one ? "takes" : "take"} the lead`, detail: shotDetail(play.text), team, clock: hoopsClock(play, regulation) });
       else if (margin === 0 && was !== 0)
-        found.push({ id: play.id, kinds: ["lead"], big: false, title: `${team.short} tie it`, detail: shotDetail(play.text), team, clock: hoopsClock(play) });
+        found.push({ id: play.id, kinds: ["lead"], big: false, title: `${team.short} ${one ? "ties" : "tie"} it`, detail: shotDetail(play.text), team, clock: hoopsClock(play, regulation) });
     }
     if (hoops.run >= RUN_POINTS && !hoops.told && team) {
       hoops.told = true;
@@ -404,15 +425,15 @@ export function judgeBasketball(
       const ahead = side === "away" ? margin : -margin;
       const an = /^(8|11|18)\b/.test(String(hoops.run)) ? "an" : "a";
       if (ahead <= BLOWOUT_POINTS)
-        found.push({ id: play.id, kinds: ["run"], big: false, title: `${team.short} on ${an} ${hoops.run}-0 run`, detail: shotDetail(play.text), team, clock: hoopsClock(play) });
+        found.push({ id: play.id, kinds: ["run"], big: false, title: `${team.short} on ${an} ${hoops.run}-0 run`, detail: shotDetail(play.text), team, clock: hoopsClock(play, regulation) });
     }
   }
-  // Once a game: the first time it is within 5 with 2 minutes left in the 4th.
-  if (late && play.period === 4 && !hoops.close && Math.abs(margin) <= CLOSE_POINTS) {
+  // Once a game: the first time it is within 5 with 2 minutes left in regulation.
+  if (late && play.period === regulation && !hoops.close && Math.abs(margin) <= CLOSE_POINTS) {
     hoops.close = true;
     const lead = margin > 0 ? teams.away : margin < 0 ? teams.home : undefined;
     const detail = `${lead ? `${lead.short} up ${Math.abs(margin)}` : "Tied"}, ${secondsLeft(play.clock) >= 60 ? `${play.clock} left` : "under a minute left"}`;
-    found.push({ id: play.id, kinds: ["close"], big: false, title: "Close game", detail, team: lead, clock: hoopsClock(play) });
+    found.push({ id: play.id, kinds: ["close"], big: false, title: "Close game", detail, team: lead, clock: hoopsClock(play, regulation) });
   }
   return found.find((f) => f.kinds.some((k) => moments.includes(k)));
 }
@@ -518,7 +539,7 @@ export class Alerts {
         const no = { away: undefined, home: undefined, byId: () => undefined };
         let was = { away: 0, home: 0 };
         for (const p of plays) {
-          judgeBasketball(p, g, no, was, hoops);
+          judgeBasketball(p, g, no, was, hoops, undefined, regulationOf(this.league));
           if (scores(p)) was = { away: p.away, home: p.home };
         }
       }
@@ -534,6 +555,20 @@ export class Alerts {
     const moments = this.moments();
     const hockey = this.league.sport === "hockey";
     let wait: number | undefined; // the first penalty held back for the next poll
+    const side = (abbr: string, score: number): AlertSide => ({ abbr, score: String(score), team: byAbbr(abbr) });
+    const send = (found: Omit<Alert, "session" | "style" | "seconds" | "away" | "home">) => {
+      if (!found.kinds.some((k) => moments.includes(k))) return;
+      const alert: Alert = {
+        ...found,
+        session: this.session(),
+        away: side(g.away.abbr, w.away),
+        home: side(g.home.abbr, w.home),
+        style: s.alertStyle,
+        seconds: Number(s.alertSeconds) || 8,
+      };
+      console.log(`[Sports Desk] alert: ${alert.title}, ${g.away.abbr} @ ${g.home.abbr}`);
+      DeskThing.send({ type: MSG.ALERT, payload: alert } as any);
+    };
     for (const p of fresh) {
       // Hockey: penalties called at one stoppage come one by one. Until a play after the
       // stoppage is in, more may follow, so they wait for the next poll, unseen.
@@ -549,22 +584,16 @@ export class Alerts {
       const found = hockey
         ? judgeHockey(p, g, teams, before, fresh.filter((q) => q !== p && q.period === p.period && q.clock === p.clock))
         : this.league.sport === "basketball"
-          ? judgeBasketball(p, g, teams, before, w.hoops, moments)
+          ? judgeBasketball(p, g, teams, before, w.hoops, moments, regulationOf(this.league))
           : judge(p, g, teams, before);
-      if (!found || !found.kinds.some((k) => moments.includes(k))) continue;
-      const side = (abbr: string, score: number): AlertSide => ({ abbr, score: String(score), team: byAbbr(abbr) });
-      const alert: Alert = {
-        ...found,
-        session: this.session(),
-        away: side(g.away.abbr, w.away),
-        home: side(g.home.abbr, w.home),
-        style: s.alertStyle,
-        seconds: Number(s.alertSeconds) || 8,
-      };
-      console.log(`[Sports Desk] alert: ${alert.title}, ${g.away.abbr} @ ${g.home.abbr}`);
-      DeskThing.send({ type: MSG.ALERT, payload: alert } as any);
+      if (found) send(found);
     }
     if (wait !== undefined) w.count = Math.min(w.count, wait); // read again from there next time
-    if (g.state === "post") w.ended = true; // no "End of Game" play came: stop looking anyway
+    if (g.state === "post" && !w.ended) {
+      // Over, by the scoreboard, but ESPN left the game's last plays out: the final from there.
+      w.ended = true;
+      [w.away, w.home] = [Number(g.away.score) || w.away, Number(g.home.score) || w.home];
+      send({ id: `${g.id}-final`, kinds: ["quarter"], big: false, title: "Final", detail: `${g.away.abbr} at ${g.home.abbr}`, clock: "" });
+    }
   }
 }

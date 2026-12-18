@@ -105,10 +105,13 @@ const AlertView: React.FC<{ alert: Alert; look: Look; onDone: () => void }> = ({
           </div>
         </div>
         <div style={{ position: "absolute", left: 40, top: 300 }} className="flex items-baseline">
-          <span className="font-bold whitespace-nowrap" style={{ fontSize: fitSize(score, 560, 72) }}>
+          {/* The score shrinks so a long clock ("0:12 · 2nd half") still ends 20px from the edge. */}
+          <span className="font-bold whitespace-nowrap" style={{ fontSize: fitSize(score, Math.min(560, 800 - 40 - 24 - 20 - Math.ceil(textWidth(alert.clock, false) * 26)), 72) }}>
             {score}
           </span>
-          <span style={{ fontSize: 26, opacity: 0.8, marginLeft: 24 }}>{alert.clock}</span>
+          <span className="whitespace-nowrap" style={{ fontSize: 26, opacity: 0.8, marginLeft: 24 }}>
+            {alert.clock}
+          </span>
         </div>
         {timer(8)}
       </div>

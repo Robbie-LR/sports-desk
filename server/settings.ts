@@ -20,7 +20,8 @@ export type Settings = {
   alertNhl: AlertGames;
   alertNhlMoments: AlertKind[];
   alertNba: AlertGames;
-  alertNbaMoments: AlertKind[];
+  alertNbaMoments: AlertKind[]; // also college basketball's
+  alertCollegeHoops: AlertGames;
   alertStyle: AlertStyle;
   alertSeconds: string;
 };
@@ -151,6 +152,19 @@ const FORM = {
       { label: "Off", value: "off" },
     ],
   },
+  alertCollegeHoops: {
+    id: "alertCollegeHoops",
+    version: "1",
+    type: SETTING_TYPES.SELECT,
+    label: "College basketball alerts",
+    description: "The same moments as the NBA, for the men's college games.",
+    value: "mine",
+    options: [
+      { label: "For my college basketball teams' games", value: "mine" },
+      { label: "For my teams and any Top 25 team's game", value: "top25" },
+      { label: "Off", value: "off" },
+    ],
+  },
   alertStyle: {
     id: "alertStyle",
     version: "1",
@@ -214,10 +228,10 @@ const NHL_MOMENTS = {
 
 const NBA_MOMENTS = {
   id: "alertNbaMoments",
-  version: "1",
+  version: "2", // 2: also for college basketball, so a new label and place in the form
   type: SETTING_TYPES.MULTISELECT,
-  label: "What to alert on in the NBA",
-  description: "The moments that get an alert in basketball.",
+  label: "What to alert on in basketball",
+  description: "The moments that get an alert in NBA and college games. The last two minutes are of the 4th quarter, or of the 2nd half in college.",
   value: ["run", "close", "lead", "quarter"] as AlertKind[],
   options: [
     { label: "A 10-0 run", value: "run" },
@@ -252,6 +266,7 @@ export function readSettings(saved: any): Settings {
     alertNhlMoments: ticked(NHL_MOMENTS, saved?.alertNhlMoments?.value),
     alertNba: value("alertNba"),
     alertNbaMoments: ticked(NBA_MOMENTS, saved?.alertNbaMoments?.value),
+    alertCollegeHoops: value("alertCollegeHoops"),
   };
 }
 
@@ -262,7 +277,7 @@ export function publishSettings(now: Settings) {
     form[key] = { ...s, value: now[key as Single] };
     if (key === "alertCollege") form.alertMoments = { ...MOMENTS, value: now.alertMoments }; // listed under it
     if (key === "alertNhl") form.alertNhlMoments = { ...NHL_MOMENTS, value: now.alertNhlMoments };
-    if (key === "alertNba") form.alertNbaMoments = { ...NBA_MOMENTS, value: now.alertNbaMoments };
+    if (key === "alertCollegeHoops") form.alertNbaMoments = { ...NBA_MOMENTS, value: now.alertNbaMoments };
   }
   void DeskThing.initSettings(form as unknown as AppSettings);
 }
