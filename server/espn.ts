@@ -803,6 +803,7 @@ export async function standingsTable(l: League, teams: Team[], favorites: string
     }
   }
   const playIn = l.standings?.playIn;
+  if (chances) settleChances(chances, divisions.flatMap((d) => d.rows));
   const raced = (races ?? []).filter((r): r is Race => !!r);
   return {
     league: l.key,
@@ -813,6 +814,32 @@ export async function standingsTable(l: League, teams: Team[], favorites: string
     ...(chances ? { chances } : undefined),
     ...(raced.length ? { races: raced } : undefined),
   };
+}
+
+// ESPN's simulations round: Buffalo can be "100%" a week before it has clinched anything. Only
+// the standings' marks make a chance certain. 100% to make the playoffs only once a spot is
+// clinched (to win the division, once it is won), 0% only once ESPN marks the team out; until
+// then at most 99.9 (">99%") and at least 0.01 ("<1%"). Rounds after the playoffs are never
+// certain in the regular season. ESPN has no mark for being out of a division race, so a
+// division's 0% stays.
+function settleChances(chances: Record<string, Chances>, rows: StandingRow[]): void {
+  const between = (n: number, low: number, high: number) => (isFinite(n) ? Math.min(high, Math.max(low, n)) : n);
+  for (const r of rows) {
+    const c = chances[r.abbr];
+    if (!c) continue;
+    if (r.clinched === "out") {
+      chances[r.abbr] = { playoffs: 0, division: 0, divRound: 0, confGame: 0, superBowl: 0, title: 0 };
+      continue;
+    }
+    const inPlayoffs = r.clinched === "bye" || r.clinched === "division" || r.clinched === "playoffs";
+    const wonDivision = r.clinched === "bye" || r.clinched === "division";
+    c.playoffs = inPlayoffs ? 100 : between(c.playoffs, 0.01, 99.9);
+    c.division = wonDivision ? 100 : between(c.division, 0, 99.9);
+    c.divRound = r.clinched === "bye" ? 100 : between(c.divRound, 0.01, 99.9);
+    c.confGame = between(c.confGame, 0.01, 99.9);
+    c.superBowl = between(c.superBowl, 0.01, 99.9);
+    c.title = between(c.title, 0.01, 99.9);
+  }
 }
 
 // NFL: ESPN's FPI chances for every team, from its season simulations.
