@@ -238,8 +238,8 @@ export const RaceTable: React.FC<{ standings: Standings; race: Race; teams: Map<
   const steps: [string, number | undefined][] = [
     ["Make the playoffs", c?.playoffs],
     [`Win the ${division?.name ?? "division"}`, c?.division],
-    ["Reach the divisional round", c?.divRound],
-    [`Reach the ${conf} title game`, c?.confGame],
+    ["Divisional round", c?.divRound],
+    [`${conf} title game`, c?.confGame],
     ["Reach the Super Bowl", c?.superBowl],
     ["Win the Super Bowl", c?.title],
   ];
@@ -252,8 +252,8 @@ export const RaceTable: React.FC<{ standings: Standings; race: Race; teams: Map<
         {steps.map(([label, n]) => (
           <div key={label} className="flex flex-col justify-center" style={{ height: stepHeight }}>
             <div className="flex items-baseline justify-between">
-              <span className="text-[21px] text-white/85 whitespace-nowrap">{label}</span>
-              <span className="text-[30px] leading-[34px] font-bold">{chanceText(n)}</span>
+              <span className="min-w-0 text-[21px] text-white/85 whitespace-nowrap overflow-hidden">{label}</span>
+              <span className="ml-3 shrink-0 text-[30px] leading-[34px] font-bold">{chanceText(n)}</span>
             </div>
             <div className="mt-[4px] h-[6px] rounded-full bg-white/15 overflow-hidden">
               <div className="h-full rounded-full bg-white/85" style={{ width: `${Math.max(0, Math.min(100, n ?? 0))}%` }} />
@@ -261,22 +261,23 @@ export const RaceTable: React.FC<{ standings: Standings; race: Race; teams: Map<
           </div>
         ))}
       </div>
-      <div className="flex-1 min-w-0 pl-5 pr-3 pt-3 flex flex-col">
+      <div className="flex-1 min-w-0 pl-4 pr-2 pt-3 flex flex-col overflow-hidden">
         <div className="text-[22px] leading-[28px] font-bold whitespace-nowrap">{[row?.record, seed].filter(Boolean).join(" · ")}</div>
-        <div className="mt-2 mb-1 text-[18px] text-mute">{games.length ? "Left to play · their record and chance" : "No regular-season games left"}</div>
+        <div className="mt-2 mb-1 text-[18px] text-mute">{games.length ? "Games left" : "No regular-season games left"}</div>
         {games.map((g) => {
           const opp = rowOf(g.opp);
           return (
             <div key={g.day + g.opp} className="flex items-center border-b border-line" style={{ height: 76 }}>
-              {/* 320px across: the date, logo, team and record leave 74px for ">99%". */}
-              <div className="w-[84px] shrink-0 text-[17px] leading-[21px] text-white/80">
+              {/* 328px across. The chance has a column of its own that never shrinks: the Car Thing's
+                  font (Circular) is wider than a PC's, so the record is what gives way. */}
+              <div className="w-[90px] shrink-0 text-[17px] leading-[21px] text-white/80 whitespace-nowrap overflow-hidden">
                 <div>{g.day}</div>
                 <div>{g.home ? "Home" : "Away"}</div>
               </div>
               <TeamLogo team={teams.get(g.opp)} abbr={g.opp} size={34} />
-              <span className="ml-2 w-[64px] shrink-0 text-[23px] font-bold whitespace-nowrap overflow-hidden">{g.opp}</span>
-              <span className="w-[58px] shrink-0 text-[19px] text-white/90 whitespace-nowrap">{opp?.record ?? ""}</span>
-              <span className="flex-1 min-w-0 text-right text-[22px] font-bold whitespace-nowrap">{chanceText(standings.chances?.[g.opp]?.playoffs)}</span>
+              <span className="ml-2 w-[60px] shrink-0 text-[22px] font-bold whitespace-nowrap overflow-hidden">{g.opp}</span>
+              <span className="flex-1 min-w-0 text-[19px] text-white/90 whitespace-nowrap overflow-hidden">{opp?.record ?? ""}</span>
+              <span className="w-[78px] shrink-0 text-right text-[22px] font-bold whitespace-nowrap">{chanceText(standings.chances?.[g.opp]?.playoffs)}</span>
             </div>
           );
         })}
@@ -289,7 +290,7 @@ const LEGENDS: Record<string, (s: Standings) => string> = {
   mlb: (s) => `Top ${s.playoffSpots} make the playoffs: 3 division winners, then 3 wild cards. Div: won the division. Bye: top 2.`,
   nfl: (s) =>
     s.chances
-      ? `Top ${s.playoffSpots} make the playoffs. %: ESPN's chance to get in. Div: won the division. Bye: top seed.`
+      ? `Top ${s.playoffSpots} get in. %: ESPN's chance to get in. Div: won the division. Bye: top seed.`
       : `Top ${s.playoffSpots} make the playoffs. Div: won the division. In: clinched a spot. Bye: first-round bye.`,
   nba: (s) => `Top ${s.playoffSpots} make the playoffs, ${s.playoffSpots + 1}-${s.playIn} play in for the last spots. In: clinched a spot.`,
   nhl: () => "Left: in the playoffs, the top 3 of each division and 2 wild cards (WC). Right: chasing a wild card.",

@@ -1,7 +1,7 @@
 {
   "name": "sportsdesk",
   "private": true,
-  "version": "1.14.2",
+  "version": "1.14.3",
   "repository": {
     "type": "git",
     "url": "https://github.com/Robbie-LR/sports-desk"
