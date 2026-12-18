@@ -282,6 +282,24 @@ const DownLine: React.FC<{ down: NonNullable<Game["down"]>; wide?: boolean }> = 
   </div>
 );
 
+// Hockey, during a power play: the team on it in a yellow pill (red at 5 on 3), the skaters
+// and the time until the short team is back. Even strength short-handed (4 on 4) gets a grey pill.
+const PowerPlayLine: React.FC<{ game: Game; wide?: boolean }> = ({ game, wide }) => {
+  const pp = game.powerPlay!;
+  const two = pp.skaters === "5 on 3";
+  return (
+    <div className={`flex items-center justify-center font-bold whitespace-nowrap ${wide ? "text-[26px] leading-[34px] h-[36px]" : "text-[27px] leading-[34px] h-[38px]"}`}>
+      <span
+        className="px-[10px] rounded-[8px]"
+        style={!pp.team ? { background: "rgba(255,255,255,0.25)" } : two ? { background: "#ff4d4d", color: "#ffffff" } : { background: "#ffd84d", color: "#1b1500" }}
+      >
+        {pp.team ? `${game[pp.team].abbr} PP` : pp.skaters}
+      </span>
+      <span className="ml-[12px]">{pp.team ? `${pp.skaters} · ${pp.left}` : pp.left}</span>
+    </div>
+  );
+};
+
 const total = (s: SideStat) => s.total || "-";
 
 // A team's number as one value for the bars: "4/9" is a rate, "+9" and "51.7%" are numbers.
@@ -567,6 +585,8 @@ export const TeamPanel: React.FC<{
       // Under the score there is room for two lines: what is happening, the note, the line.
       const situation = game.down ? (
         <DownLine key="situation" down={game.down} wide />
+      ) : game.powerPlay ? (
+        <PowerPlayLine key="situation" game={game} wide />
       ) : (
         game.situation && (
           <div key="situation" className="text-[20px] leading-[25px] whitespace-nowrap">
@@ -597,6 +617,8 @@ export const TeamPanel: React.FC<{
           </div>
           {game.down ? (
             <DownLine down={game.down} />
+          ) : game.powerPlay ? (
+            <PowerPlayLine game={game} />
           ) : (
             game.situation && <div className="text-center text-[19px] leading-[23px]">{game.situation}</div>
           )}

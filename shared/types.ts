@@ -71,6 +71,10 @@ export type Odds = {
   homeMl: string;
 };
 
+// Hockey: the team on a power play (null when both are short, as in 4 on 4), the skaters
+// ("5 on 4", that team's first) and the time until the short team gets a player back.
+export type PowerPlay = { team: "away" | "home" | null; skaters: string; left: string };
+
 export type Game = {
   id: string;
   state: GameState;
@@ -89,6 +93,7 @@ export type Game = {
   // NFL, live: ESPN's chance of each team winning, in percent to one decimal. `swing` names the
   // team that just gained at least 10 points of it, and `by` how many; both stay for two minutes.
   win?: { away: number; home: number; swing?: "away" | "home"; by?: number };
+  powerPlay?: PowerPlay; // hockey, live, for the favorites' games
   tv: string; // e.g. "ESPN"
   stats: StatLine[]; // only for the favorites' games
   odds?: Odds;

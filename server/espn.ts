@@ -1,9 +1,10 @@
 // Reads one league's data from ESPN's public site API and trims it to the shapes in
 // shared/types.ts. The API is free and keyless but UNOFFICIAL and undocumented, so
 // everything that knows its formats lives in this file, schedule.ts and leagues/.
-import type { DivisionOdds, Game, GameState, LeaderList, Odds, OddsEntry, OddsList, SeasonOdds, SideStat, StandingGroup, StandingRow, Standings, StatLine, Team, TeamGroup } from "../shared/types";
+import type { DivisionOdds, Game, GameState, LeaderList, Odds, OddsEntry, OddsList, PowerPlay, SeasonOdds, SideStat, StandingGroup, StandingRow, Standings, StatLine, Team, TeamGroup } from "../shared/types";
 import type { League, LeaderDef, StatDef, TopPlayer } from "./league";
 import type { When } from "./schedule";
+import { gameTime, powerPlayAt } from "./powerplay";
 
 const site = (l: League) => `https://site.api.espn.com/apis/site/v2/sports/${l.sport}/${l.key}`;
 const core = (l: League) => `https://sports.core.api.espn.com/v2/sports/${l.sport}/leagues/${l.key}`;
@@ -388,8 +389,24 @@ async function seasonLeaders(l: League, teamId: string, { year, type }: SeasonPa
 
 // Both teams' numbers with each team's top player: from the game itself, or for the season
 // so far if it hasn't started.
-export async function matchup(l: League, game: Game): Promise<StatLine[]> {
+export async function matchup(l: League, game: Game): Promise<{ stats: StatLine[]; powerPlay?: PowerPlay }> {
   const data = await getJson(`${site(l)}/summary?event=${game.id}`);
+  return { stats: await matchupStats(l, game, data), powerPlay: livePowerPlay(l, game, data) };
+}
+
+// Hockey, live: the power play, from the penalties in the summary.
+function livePowerPlay(l: League, game: Game, data: any): PowerPlay | undefined {
+  if (l.sport !== "hockey" || game.state !== "in") return undefined;
+  const competitors: any[] = data?.header?.competitions?.[0]?.competitors ?? [];
+  const id = (homeAway: string) => String(competitors.find((c) => c.homeAway === homeAway)?.team?.id ?? "");
+  const ids = { away: id("away"), home: id("home") };
+  const playoffs = data?.header?.season?.type === 3;
+  const now = gameTime(game.detail, playoffs);
+  if (!ids.away || !ids.home || now === undefined) return undefined;
+  return powerPlayAt(data?.plays ?? [], ids, now, playoffs);
+}
+
+async function matchupStats(l: League, game: Game, data: any): Promise<StatLine[]> {
   const of = (list: any[] | undefined, abbr: string) => (list ?? []).find((x) => renamed(l, x.team?.abbreviation) === abbr);
   const before = game.state === "pre";
 
