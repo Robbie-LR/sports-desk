@@ -117,6 +117,7 @@ function savePicks(payload: any) {
   picks = { ...picks, [feed.league.key]: teams };
   DeskThing.saveData({ picks } as any);
   sendState();
+  feed.favoritesChanged(); // the standings again, for the new favorites' playoff races
   feed.refreshNow(); // get totals for newly picked teams
 }
 

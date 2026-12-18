@@ -90,6 +90,14 @@ export class Feed {
     void this.loop(++this.loopId);
   }
 
+  // The favorites changed: the standings carry each favorite's playoff race (NFL), so fetch
+  // them again now rather than at the next 10-minute refresh. A feed that isn't running
+  // fetches them as soon as it starts.
+  favoritesChanged() {
+    this.nextStandings = 0;
+    if (this.running) void this.refreshStandings(null);
+  }
+
   pickPeriod(key: unknown) {
     if (key !== this.state.currentPeriod && !this.state.periods.some((p) => p.key === key)) return;
     this.picked = key === this.state.currentPeriod ? null : (key as string);
@@ -206,10 +214,11 @@ export class Feed {
 
   // Also beside the scores. Again when a game has ended, and a few minutes later, as ESPN can
   // take a moment to count it.
-  private async refreshStandings(games: Game[]): Promise<void> {
+  // `games`: the scoreboard just read, to notice a game that has ended; null to fetch without it.
+  private async refreshStandings(games: Game[] | null): Promise<void> {
     if (!this.league.standings) return;
     const now = Date.now();
-    const finals = games.filter((g) => g.state === "post").length;
+    const finals = games ? games.filter((g) => g.state === "post").length : this.finals;
     if (now < this.nextStandings && finals === this.finals) return;
     this.nextStandings = now + STANDINGS_RETRY_MS;
     const ended = finals !== this.finals && this.finals >= 0;
