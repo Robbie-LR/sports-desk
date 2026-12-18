@@ -16,6 +16,8 @@ const SEASON_ODDS_RETRY_MS = 5 * 60_000;
 const STANDINGS_EVERY_MS = 10 * 60_000; // and when a game has ended
 const STANDINGS_RETRY_MS = 2 * 60_000;
 const REQUESTS_AT_ONCE = 6;
+const SWING_POINTS = 10; // a change in win chance this big between polls is marked
+const SWING_MS = 2 * 60_000; // and stays marked this long
 const PICKED_PERIOD_MS = 30 * 60_000; // go back to the current week or day after this long without input
 
 const clockText = () => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
@@ -57,6 +59,8 @@ export class Feed {
   private oddsById = new Map<string, { odds?: Odds; closing: boolean }>();
   private matchupById = new Map<string, { stats: StatLine[]; state: GameState; at: number }>();
   private laterDays = new Map<string, { games: Game[]; at: number }>(); // by period key
+  // The last win chances seen, and the latest big swing with when it came.
+  private winById = new Map<string, { away: number; swing?: "away" | "home"; by?: number; at: number }>();
 
   constructor(
     readonly league: League,
@@ -115,7 +119,19 @@ export class Feed {
       const m = this.matchupById.get(g.id);
       // Season totals from before the game must not pass for the game's own numbers.
       g.stats = m && (m.state === "pre") === (g.state === "pre") ? m.stats : [];
+      if (g.win) this.markSwing(g.id, g.win);
     }
+  }
+
+  // A change of 10 points or more since the last poll is a swing, shown for two minutes.
+  private markSwing(id: string, win: NonNullable<Game["win"]>) {
+    const now = Date.now();
+    const last = this.winById.get(id);
+    let held = last && last.swing && now - last.at < SWING_MS ? { swing: last.swing, by: last.by, at: last.at } : undefined;
+    const change = last ? win.away - last.away : 0;
+    if (Math.abs(change) >= SWING_POINTS) held = { swing: change > 0 ? "away" : "home", by: Math.round(Math.abs(change)), at: now };
+    this.winById.set(id, { away: win.away, ...held, at: held?.at ?? now });
+    if (held) Object.assign(win, { swing: held.swing, by: held.by });
   }
 
   // Fetch what's missing or old. A failure here only leaves that detail out until the next poll.

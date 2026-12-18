@@ -6,13 +6,14 @@ import { DeskThing } from "@deskthing/server";
 import { DESKTHING_EVENTS } from "@deskthing/types";
 import { type AllState, type DeskState, type LeagueInfo, MSG } from "../shared/types";
 import { ALL, allInfo, allTeams } from "./all";
+import { Alerts } from "./alerts";
 import { startLinking, stopLinking } from "./carthing";
 import { leagueLogo } from "./espn";
 import { Feed } from "./feed";
 import type { League } from "./league";
 import { LEAGUES } from "./leagues";
 import { readSaved } from "./saved";
-import { pollRates, publishSettings, readSettings } from "./settings";
+import { type AlertGames, pollRates, publishSettings, readSettings } from "./settings";
 
 const RETRY_MS = 2_000; // while DeskThing is too busy to answer
 
@@ -28,6 +29,11 @@ const feeds = new Map(
     new Feed(l, () => picks[l.key] ?? [], () => (open === ALL || open === l.key) && sendState(), () => pollRates(settings)),
   ]),
 );
+// NFL and college football alerts, whatever is open. See alerts.ts.
+const watcher = (key: string, games: () => AlertGames) =>
+  new Alerts(LEAGUES.find((l) => l.key === key)!, () => picks[key] ?? [], games, () => settings, () => session, () => pollRates(settings).live);
+const alerts = [watcher("nfl", () => settings.alertGames), watcher("college-football", () => settings.alertCollege)];
+
 let open = settings.firstLeague; // a league's key, or ALL
 let switched = false; // true once something else was chosen on the Car Thing
 
@@ -122,6 +128,15 @@ function applySettings(saved: unknown) {
   else if (settings.scroll !== before.scroll || settings.cardColors !== before.cardColors) sendState();
   // Start over with the new wait. Feeds that aren't running ignore this.
   if (settings.liveEvery !== before.liveEvery || settings.idleEvery !== before.idleEvery) feeds.forEach((f) => f.refreshNow());
+  // Which games, which moments, or the rate: check again with them now. Style and length go
+  // with each alert, so they need nothing.
+  if (
+    settings.alertGames !== before.alertGames ||
+    settings.alertCollege !== before.alertCollege ||
+    settings.alertMoments.join() !== before.alertMoments.join() ||
+    settings.liveEvery !== before.liveEvery
+  )
+    alerts.forEach((a) => a.restart());
 }
 
 // ---------- lifecycle ----------
@@ -136,12 +151,14 @@ const start = async () => {
   loadSettings();
   await loadPicks();
   startFeeds();
+  alerts.forEach((a) => a.start());
 };
 
 const stop = async () => {
   running = false;
   stopLinking();
   feeds.forEach((f) => f.stop());
+  alerts.forEach((a) => a.stop());
   console.log("[Sports Desk] stopped");
   // Close this copy ourselves (it runs in its own thread, so only Sports Desk exits).
   // During an update DeskThing otherwise ends it after the new copy has started, and

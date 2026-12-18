@@ -36,28 +36,8 @@ export const footballStats: StatDef[] = [
     const table = players.find((s) => s.name === "receiving");
     return table?.totals?.[table.labels?.indexOf("YDS")] ?? "";
   }),
-  // Only on the full screen.
-  {
-    label: "Third downs",
-    extra: true,
-    better: "higher",
-    total: (totals) => (totals.get("thirdDownEff") ?? "").replace("-", "/"), // "4-13"
-    season: { label: "Third down %", total: (totals) => (totals.get("thirdDownConvPct") ? `${Number(totals.get("thirdDownConvPct")).toFixed(1)}%` : "") },
-  },
-  {
-    label: "Turnovers",
-    extra: true,
-    better: "lower",
-    total: (totals) => totals.get("turnovers") ?? "",
-    season: {
-      label: "Turnover margin",
-      better: "higher",
-      total: (totals) => {
-        const n = Number(totals.get("turnOverDifferential"));
-        return totals.has("turnOverDifferential") && isFinite(n) ? (n > 0 ? `+${n}` : String(n)) : "";
-      },
-    },
-  },
+  // No team-only rows on the full screen (third downs and turnovers were dropped in 1.6.2), so
+  // the three categories spread out there.
 ];
 
 export const nfl: League = {

@@ -10,9 +10,10 @@
 // The key codes below (Digit1-4, Enter, Escape, and KeyM for the button above the dial)
 // follow DeskThing's Car Thing mapping. Arrow keys also work so the app can be tested in a
 // desktop browser.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DeskThing } from "@deskthing/client";
 import type { ScrollSpeed } from "../shared/types";
+import { alertGate } from "./alertGate";
 
 export type HwAction =
   | { kind: "move"; dir: 1 | -1; step: number } // dial turn. `step` is how many rows to move in a
@@ -63,20 +64,24 @@ export function useHardware(onAction: (a: HwAction) => void, overrideBack: boole
     return () => DeskThing.restoreKeys(ALWAYS_OVERRIDE);
   }, []);
 
+  // While an alert is up, every control only clears it. See alertGate.ts.
+  const [alertUp, setAlertUp] = useState(alertGate.showing);
+  useEffect(() => alertGate.subscribe(setAlertUp), []);
+
   const ownM = useRef(mButton);
   ownM.current = mButton;
   useEffect(() => {
-    if (!mButton) return;
+    if (!mButton && !alertUp) return;
     DeskThing.overrideKeys(["KeyM"]);
     return () => DeskThing.restoreKeys(["KeyM"]);
-  }, [mButton]);
+  }, [mButton, alertUp]);
 
   // Back is only ours when we're off the home screen. On home, DeskThing's
   // default back behavior (leaving the app) still works.
   useEffect(() => {
-    if (overrideBack) DeskThing.overrideKeys(["Escape"]);
+    if (overrideBack || alertUp) DeskThing.overrideKeys(["Escape"]);
     else DeskThing.restoreKeys(["Escape"]);
-  }, [overrideBack]);
+  }, [overrideBack, alertUp]);
 
   useEffect(() => {
     let lastWheel = 0;
@@ -101,11 +106,18 @@ export function useHardware(onAction: (a: HwAction) => void, overrideBack: boole
       const now = Date.now();
       if (now - lastWheel < WHEEL_STEP_GAP_MS) return;
       lastWheel = now;
+      if (alertGate.showing) return alertGate.dismiss();
       move(delta > 0 ? 1 : -1);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (alertGate.showing) {
+        // A press that started before the alert came is over too.
+        Object.keys(held).forEach((code) => clearTimeout(held[code]));
+        Object.keys(held).forEach((code) => delete held[code]);
+        return alertGate.dismiss();
+      }
       switch (e.code) {
         case "ArrowRight":
         case "ArrowDown":
@@ -153,6 +165,7 @@ export function useHardware(onAction: (a: HwAction) => void, overrideBack: boole
       if (held[e.code] === undefined) return;
       clearTimeout(held[e.code]);
       delete held[e.code];
+      if (alertGate.showing) return; // held from before the alert: not a press
       if (e.code === "KeyM") handler.current({ kind: "m" });
       else handler.current({ kind: "preset", n: buttonNumber(e.code), long: false });
     };

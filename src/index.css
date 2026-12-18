@@ -42,6 +42,37 @@ button:active {
   }
 }
 
+/* Alerts come in from their edge, and a bar along their bottom runs down until they go. */
+.alert-top {
+  animation: alert-top 0.3s ease-out;
+}
+.alert-bottom {
+  animation: alert-bottom 0.3s ease-out;
+}
+@keyframes alert-top {
+  from {
+    transform: translateY(-100%);
+  }
+}
+@keyframes alert-bottom {
+  from {
+    transform: translateY(100%);
+  }
+}
+.alert-timer {
+  animation-name: alert-timer;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+@keyframes alert-timer {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0%;
+  }
+}
+
 /* On the full screen, the next team comes in from the side it was swiped or turned to. */
 .slide-next {
   animation: slide-next 0.25s ease-out;

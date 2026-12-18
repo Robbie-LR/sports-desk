@@ -2,11 +2,26 @@
 // values, and reports every change.
 import { DeskThing } from "@deskthing/server";
 import { SETTING_TYPES, type AppSettings } from "@deskthing/types";
-import type { CardColors, ScrollSpeed } from "../shared/types";
+import type { AlertKind, AlertStyle, CardColors, ScrollSpeed } from "../shared/types";
 import { ALL, ALL_NAME } from "./all";
 import { LEAGUES } from "./leagues";
 
-export type Settings = { firstLeague: string; scroll: ScrollSpeed; cardColors: CardColors; liveEvery: string; idleEvery: string };
+export type AlertGames = "mine" | "all" | "top25" | "off";
+
+export type Settings = {
+  firstLeague: string;
+  scroll: ScrollSpeed;
+  cardColors: CardColors;
+  liveEvery: string;
+  idleEvery: string;
+  alertGames: AlertGames;
+  alertCollege: AlertGames;
+  alertMoments: AlertKind[];
+  alertStyle: AlertStyle;
+  alertSeconds: string;
+};
+
+type Single = Exclude<keyof Settings, "alertMoments">;
 
 // How often ESPN is asked for the scores, in milliseconds.
 export const pollRates = (s: Settings) => ({ live: Number(s.liveEvery) * 1000, idle: Number(s.idleEvery) * 60_000 });
@@ -79,25 +94,108 @@ const FORM = {
       { label: "Every 30 minutes", value: "30" },
     ],
   },
+  alertGames: {
+    id: "alertGames",
+    version: "1",
+    type: SETTING_TYPES.SELECT,
+    label: "NFL alerts",
+    description:
+      "Shows a touchdown, a turnover or the end of a quarter on the Car Thing as it happens, whatever screen is open. They come with the scores, so up to the update rate during games after TV.",
+    value: "mine",
+    options: [
+      { label: "For my NFL teams' games", value: "mine" },
+      { label: "For every NFL game", value: "all" },
+      { label: "Off", value: "off" },
+    ],
+  },
+  alertCollege: {
+    id: "alertCollege",
+    version: "1",
+    type: SETTING_TYPES.SELECT,
+    label: "College football alerts",
+    description: "The same alerts for college football, with the moments, look and length chosen for the NFL.",
+    value: "mine",
+    options: [
+      { label: "For my college teams' games", value: "mine" },
+      { label: "For my teams and any Top 25 team's game", value: "top25" },
+      { label: "Off", value: "off" },
+    ],
+  },
+  alertStyle: {
+    id: "alertStyle",
+    version: "1",
+    type: SETTING_TYPES.SELECT,
+    label: "How alerts look",
+    description: "Any button or a tap on the alert clears it early.",
+    value: "banner",
+    options: [
+      { label: "Banner across the top", value: "banner" },
+      { label: "Whole screen", value: "full" },
+      { label: "Small card in the corner", value: "corner" },
+      { label: "Strip along the bottom", value: "strip" },
+      { label: "Whole screen for touchdowns and turnovers, banner for the rest", value: "mixed" },
+    ],
+  },
+  alertSeconds: {
+    id: "alertSeconds",
+    version: "1",
+    type: SETTING_TYPES.SELECT,
+    label: "How long alerts stay up",
+    description: "Alerts that come at the same time are shown one after the other.",
+    value: "8",
+    options: [
+      { label: "5 seconds", value: "5" },
+      { label: "8 seconds", value: "8" },
+      { label: "12 seconds", value: "12" },
+      { label: "20 seconds", value: "20" },
+    ],
+  },
+};
+
+// Checkboxes rather than one choice.
+const MOMENTS = {
+  id: "alertMoments",
+  version: "1",
+  type: SETTING_TYPES.MULTISELECT,
+  label: "What to alert on",
+  description: "The moments that get an alert.",
+  value: ["score", "turnover", "fumble", "quarter"] as AlertKind[],
+  options: [
+    { label: "Scores: touchdowns, field goals, safeties", value: "score" },
+    { label: "Turnovers: interceptions and lost fumbles", value: "turnover" },
+    { label: "Fumbles the team gets back", value: "fumble" },
+    { label: "End of each quarter, halftime and the final score", value: "quarter" },
+  ],
 };
 
 // The values in what DeskThing saved or reported, with the defaults for anything missing.
 export function readSettings(saved: any): Settings {
-  const value = (key: keyof Settings) => {
+  const value = (key: Single) => {
     const v = saved?.[key]?.value;
     return FORM[key].options.some((o) => o.value === v) ? v : FORM[key].value;
   };
+  const picked = saved?.alertMoments?.value;
   return {
     firstLeague: value("firstLeague"),
     scroll: value("scroll"),
     cardColors: value("cardColors"),
     liveEvery: value("liveEvery"),
     idleEvery: value("idleEvery"),
+    alertGames: value("alertGames"),
+    alertCollege: value("alertCollege"),
+    alertStyle: value("alertStyle"),
+    alertSeconds: value("alertSeconds"),
+    // Unticking all of them is allowed: no alerts.
+    alertMoments: Array.isArray(picked) ? MOMENTS.options.map((o) => o.value as AlertKind).filter((k) => picked.includes(k)) : MOMENTS.value,
   };
 }
 
 // Puts the form in DeskThing, with the current values so an update doesn't reset them.
 export function publishSettings(now: Settings) {
-  const form = Object.fromEntries(Object.entries(FORM).map(([key, s]) => [key, { ...s, value: now[key as keyof Settings] }]));
+  const form: Record<string, unknown> = {};
+  for (const [key, s] of Object.entries(FORM)) {
+    form[key] = { ...s, value: now[key as Single] };
+    if (key === "alertCollege") form.alertMoments = { ...MOMENTS, value: now.alertMoments }; // listed under it
+  }
   void DeskThing.initSettings(form as unknown as AppSettings);
 }

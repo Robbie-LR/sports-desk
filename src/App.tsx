@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { DeskThing } from "@deskthing/client";
 import { type AllState, type DeskState, MSG } from "../shared/types";
 import All from "./All";
+import { AlertLayer } from "./Alerts";
 import Desk, { type Screen } from "./Desk";
 import { Shell } from "./ui";
 
@@ -13,7 +14,15 @@ type Visit = { league: string; screen: Screen };
 
 const openLeague = (key: string) => DeskThing.send({ type: MSG.SET, request: "league", payload: key } as any);
 
-const App: React.FC = () => {
+// NFL alerts show over every screen. See Alerts.tsx.
+const App: React.FC = () => (
+  <>
+    <Screens />
+    <AlertLayer />
+  </>
+);
+
+const Screens: React.FC = () => {
   const [{ state, visit }, setView] = useState<{ state: State | null; visit: Visit | null }>({ state: null, visit: null });
   const session = useRef(0);
   const home = useRef(""); // the key of All my teams

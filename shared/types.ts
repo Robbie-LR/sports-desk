@@ -85,6 +85,10 @@ export type Game = {
   away: GameSide;
   situation: string; // live games only, e.g. "3rd & 7 at PIT 30"
   possession?: "home" | "away"; // football, during play: the team with the ball
+  down?: { text: string; spot: string; redZone: boolean }; // football, during play: "3rd & 7", "PIT 30", inside the 20
+  // NFL, live: ESPN's chance of each team winning, in percent to one decimal. `swing` names the
+  // team that just gained at least 10 points of it, and `by` how many; both stay for two minutes.
+  win?: { away: number; home: number; swing?: "away" | "home"; by?: number };
   tv: string; // e.g. "ESPN"
   stats: StatLine[]; // only for the favorites' games
   odds?: Odds;
@@ -214,8 +218,32 @@ export type AllState = {
   error?: string;
 };
 
+// A moment in a live game, shown over whatever is on the screen (NFL only for now).
+export type AlertKind = "score" | "turnover" | "fumble" | "quarter";
+// banner: across the top; full: the whole screen; corner: a card bottom left; strip: along the
+// bottom; mixed: the whole screen for touchdowns and turnovers, a banner for the rest.
+export type AlertStyle = "banner" | "full" | "corner" | "strip" | "mixed";
+
+export type AlertSide = { abbr: string; score: string; team?: Team };
+
+export type Alert = {
+  session: number; // as in DeskState: only the newest copy of the PC side is listened to
+  id: string; // ESPN's play id
+  kinds: AlertKind[]; // usually one; a pick six is a turnover and a score
+  big: boolean; // a touchdown or a turnover: full screen in the "mixed" style
+  title: string; // e.g. "Touchdown", "Interception", "End of the 1st"
+  detail: string; // e.g. "B.Purdy to C.McCaffrey, 50 yds"; can be empty
+  team?: Team; // whose colors: the team that scored or took the ball. None at a quarter's end
+  away: AlertSide;
+  home: AlertSide;
+  clock: string; // e.g. "10:36 · 1st"
+  style: AlertStyle;
+  seconds: number; // how long it stays up, unless a button or a tap clears it
+};
+
 // Message names used in DeskThing.send / DeskThing.on on both sides.
 export const MSG = {
+  ALERT: "alert", // server -> client, payload: Alert
   STATE: "deskState", // server -> client, payload: DeskState, or AllState for All my teams
   GET: "get", // client -> server, request: "open" (the app was just opened, so start with the
   // league from the settings) or "state" (send everything again)

@@ -246,6 +246,15 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
       awayMl: moneyline(line.moneyline?.away?.close?.odds),
       homeMl: moneyline(line.moneyline?.home?.close?.odds),
     };
+    // Football, during play: the down and the ball's spot apart, to show each on its own.
+    const s = comp.situation;
+    const downText = state === "in" && l.sport === "football" && holder ? String(s?.shortDownDistanceText ?? "") : "";
+    const down = downText ? { text: downText, spot: String(s?.possessionText ?? ""), redZone: s?.isRedZone === true } : undefined;
+    // NFL, live: ESPN's win chances after the latest play.
+    const p = s?.lastPlay?.probability;
+    // In percent with one decimal, so the screen can tell 99.5% from a sure thing.
+    const pct = (n: unknown) => (typeof n === "number" && isFinite(n) ? Math.round(n * 1000) / 10 : NaN);
+    const win = state === "in" && l.key === "nfl" && p ? { away: pct(p.awayWinPercentage), home: pct(p.homeWinPercentage) } : undefined;
     const game: Game = {
       id: String(ev.id),
       state,
@@ -257,6 +266,8 @@ export async function scoreboard(l: League, key?: string): Promise<Scoreboard> {
       away: side("away"),
       situation: state === "in" && comp.situation ? l.situation?.(comp.situation, detail) ?? "" : "",
       ...(state === "in" && l.sport === "football" && (holder === "home" || holder === "away") ? { possession: holder } : undefined),
+      ...(down ? { down } : undefined),
+      ...(win && !isNaN(win.away) && !isNaN(win.home) ? { win } : undefined),
       tv: channel(l, comp),
       stats: [],
       odds,
@@ -287,6 +298,56 @@ export async function closingOdds(l: League, gameId: string): Promise<Odds | und
     awayMl: moneyline(o.awayTeamOdds?.moneyLine),
     homeMl: moneyline(o.homeTeamOdds?.moneyLine),
   };
+}
+
+// ---------- plays, for alerts ----------
+
+export type Play = {
+  id: string;
+  index: number; // its place in the game's list, from 0
+  type: string; // ESPN's kind of play, e.g. "Passing Touchdown", "Fumble Recovery (Opponent)", "End Period"
+  text: string; // e.g. "B.Purdy pass short right to C.McCaffrey for 50 yards, TOUCHDOWN. ..."
+  offense: string; // the id of the team that had the ball at the snap (the kicking team on a kick)
+  period: number;
+  clock: string; // e.g. "10:36"
+  away: number; // the score after it
+  home: number;
+  scoring: boolean;
+};
+
+const PLAYS_PER_PAGE = 25;
+
+// A game's plays from number `from` on, from ESPN's paged list: one small request for how many
+// there are, then only the pages with new ones. With `from` null, just the count and the last
+// few plays (to know which are old). The game summary has them all too, but is 600 KB.
+export async function plays(l: League, gameId: string, from: number | null): Promise<{ count: number; plays: Play[] }> {
+  const url = `${core(l)}/events/${gameId}/competitions/${gameId}/plays`;
+  const count = Number((await getJson(`${url}?limit=1`))?.count) || 0;
+  const start = Math.max(0, from === null ? count - 10 : Math.min(from, count));
+  if (start >= count) return { count, plays: [] };
+  const pages: number[] = [];
+  for (let p = Math.floor(start / PLAYS_PER_PAGE) + 1; p <= Math.ceil(count / PLAYS_PER_PAGE); p++) pages.push(p);
+  const out: Play[] = [];
+  for (const page of pages) {
+    const data = await getJson(`${url}?limit=${PLAYS_PER_PAGE}&page=${page}`);
+    (data?.items ?? []).forEach((p: any, i: number) => {
+      const index = (page - 1) * PLAYS_PER_PAGE + i;
+      if (index < start) return;
+      out.push({
+        id: String(p.id),
+        index,
+        type: String(p.type?.text ?? ""),
+        text: String(p.text ?? "").trim(),
+        offense: idIn(p.start?.team?.$ref ?? p.team?.$ref, "teams"),
+        period: Number(p.period?.number) || 0,
+        clock: String(p.clock?.displayValue ?? ""),
+        away: Number(p.awayScore) || 0,
+        home: Number(p.homeScore) || 0,
+        scoring: !!p.scoringPlay,
+      });
+    });
+  }
+  return { count, plays: out };
 }
 
 // ESPN's team stats by name. In groups they also get the group's name, as baseball has "hits" in

@@ -256,6 +256,32 @@ const Ball: React.FC<{ width: number; className?: string; style?: React.CSSPrope
 );
 const hasBall = (g: Game, s: GameSide) => !!g.possession && g[g.possession] === s;
 
+// A live game's status, quarter first and the clock in green: "2nd 7:49" for ESPN's "7:49 - 2nd".
+// Anything else (such as "Halftime" or "End of 3rd") as ESPN writes it.
+const LiveStatus: React.FC<{ detail: string }> = ({ detail }) => {
+  const m = detail.match(/^(\d{1,2}:\d\d(?:\.\d)?) - (.+)$/);
+  if (!m) return <>{detail}</>;
+  return (
+    <>
+      {m[2]}
+      <span className="ml-[10px] text-[#7dffa8]">{m[1]}</span>
+    </>
+  );
+};
+
+// Football, during play: the down in a yellow pill (red inside the 20) and the ball's spot.
+const DownLine: React.FC<{ down: NonNullable<Game["down"]>; wide?: boolean }> = ({ down, wide }) => (
+  <div className={`flex items-center justify-center font-bold whitespace-nowrap ${wide ? "text-[26px] leading-[34px] h-[36px]" : "text-[27px] leading-[34px] h-[38px]"}`}>
+    <span
+      className="px-[10px] rounded-[8px]"
+      style={down.redZone ? { background: "#ff4d4d", color: "#ffffff" } : { background: "#ffd84d", color: "#1b1500" }}
+    >
+      {down.text}
+    </span>
+    {down.spot && <span className="ml-[12px]">{down.spot}</span>}
+  </div>
+);
+
 const total = (s: SideStat) => s.total || "-";
 
 // A team's number as one value for the bars: "4/9" is a rate, "+9" and "51.7%" are numbers.
@@ -283,7 +309,7 @@ export const barLengths = (s: StatLine): [number, number] | undefined => {
 
 // One category: both teams' numbers with its name between, a bar under them shared out by who
 // is ahead, and each team's top player. `width` is the room inside the card.
-const StatBlock: React.FC<{ s: StatLine; colors: [string, string]; width: number; wide?: boolean }> = ({ s, colors, width, wide }) => {
+const StatBlock: React.FC<{ s: StatLine; colors: [string, string]; width: number; wide?: boolean; tight?: boolean }> = ({ s, colors, width, wide, tight }) => {
   const lengths = barLengths(s);
   const share = lengths && (lengths[0] + lengths[1] ? lengths[0] / (lengths[0] + lengths[1]) : 0.5);
   const room = width - 4; // 4px between the two parts
@@ -302,7 +328,7 @@ const StatBlock: React.FC<{ s: StatLine; colors: [string, string]; width: number
         <span className={`whitespace-nowrap ${wide ? "text-[20px] text-pale" : "text-[18px] text-soft"}`}>{s.label}</span>
         <span className={`${number} text-right`}>{total(s.home)}</span>
       </div>
-      <div className="flex h-[6px] my-[2px]">
+      <div className={`flex h-[6px] ${tight ? "my-[1px]" : "my-[2px]"}`}>
         {share !== undefined && left > 0 && <span className="h-full rounded-[3px]" style={{ width: left, background: colors[0] }} />}
         {share !== undefined && room - left > 0 && <span className="!ml-auto h-full rounded-[3px]" style={{ width: room - left, background: colors[1] }} />}
       </div>
@@ -339,16 +365,67 @@ const TeamRow: React.FC<{ s: StatLine; colors: [string, string] }> = ({ s, color
   );
 };
 
+// NFL, live: each team's chance of winning at its end of one shared bar. A team that just gained 10 points or more gets a green arrow and the points.
+// The arrow is drawn with borders: the Car Thing's fonts may not have one.
+// While the game is on nothing is certain: 99.5% shows as ">99%", not "100%".
+export const chanceText = (n: number) => (n > 99 && n < 100 ? ">99%" : n > 0 && n < 1 ? "<1%" : `${Math.round(n)}%`);
+
+const WinRow: React.FC<{ win: NonNullable<Game["win"]>; colors: [string, string]; wide?: boolean }> = ({ win, colors, wide }) => {
+  const width = wide ? ROW_WIDTH : 425;
+  const number = wide ? 110 : 92;
+  const bar = width - 2 * number - 16; // 8px on each side of it
+  const side = (i: 0 | 1) => {
+    const key = i ? "home" : "away";
+    const swing = win.swing === key && !!win.by && (
+      <span className={`inline-flex items-center text-[#7dffa8] ${wide ? "text-[20px]" : "text-[18px]"} ${i ? "mr-[6px]" : "ml-[6px]"}`}>
+        <span className="mr-[2px]" style={{ width: 0, height: 0, borderLeft: "6px solid transparent", borderRight: "6px solid transparent", borderBottom: "10px solid #7dffa8" }} />
+        {win.by}
+      </span>
+    );
+    return (
+      <span className={`flex items-center whitespace-nowrap ${i ? "justify-end" : ""}`} style={{ width: number }}>
+        {i ? swing : null}
+        {chanceText(win[key])}
+        {i ? null : swing}
+      </span>
+    );
+  };
+  // One bar: the away team's color from the left, the home team's from the right, meeting where
+  // the chances split. The words sit on it, white with a shadow to read on any team color.
+  const split = Math.round((bar * win.away) / Math.max(1, win.away + win.home));
+  const height = wide ? 26 : 22;
+  return (
+    <div className={`flex items-center justify-between font-bold ${wide ? "h-[28px] leading-[28px] text-[25px]" : "h-[22px] leading-[22px] text-[20px]"}`}>
+      {side(0)}
+      <div className="relative flex rounded-[6px] overflow-hidden" style={{ width: bar, height }}>
+        <div style={{ width: split, background: colors[0] }} />
+        <div style={{ width: bar - split, background: colors[1] }} />
+        <span
+          className={`absolute top-0 left-0 w-full text-center whitespace-nowrap text-white ${wide ? "text-[20px]" : "text-[18px]"}`}
+          style={{ lineHeight: `${height}px`, textShadow: "0 0 3px rgba(0,0,0,0.9), 0 1px 2px rgba(0,0,0,0.9)" }}
+        >
+          Win chance
+        </span>
+      </div>
+      {side(1)}
+    </div>
+  );
+};
+
 // The dark part of the card. Home has the three categories with players; the full screen also
-// the team numbers.
+// the team numbers. A live NFL game has its win chances on top.
 const StatList: React.FC<{ game: Game; pair: [TeamShades, TeamShades]; wide?: boolean }> = ({ game, pair, wide }) => {
   const colors: [string, string] = [barColor(pair[0]), barColor(pair[1])];
+  // On the full screen, a league without team-only rows (football) spreads its categories out.
+  const rows = game.stats.some((s) => s.extra);
+  const win = game.state === "in" ? game.win : undefined;
   return (
-    <div className={wide ? "space-y-[2px]" : "space-y-[5px]"}>
+    <div className={wide ? (rows ? "space-y-[2px]" : win ? "space-y-[10px]" : "space-y-[16px]") : win ? "space-y-[3px]" : "space-y-[5px]"}>
+      {win && <WinRow win={win} colors={colors} wide={wide} />}
       {game.stats
         .filter((s) => !s.extra)
         .map((s) => (
-          <StatBlock key={s.label} s={s} colors={colors} width={wide ? 700 : 425} wide={wide} />
+          <StatBlock key={s.label} s={s} colors={colors} width={wide ? 700 : 425} wide={wide} tight={!wide && !!win} />
         ))}
       {wide && game.stats.filter((s) => s.extra).map((s) => <TeamRow key={s.label} s={s} colors={colors} />)}
     </div>
@@ -415,11 +492,13 @@ export const TeamPanel: React.FC<{
   const pre = game?.state === "pre";
   const status = game ? (next ? "Next game" : pre ? "Upcoming" : game.detail) : bye ? "On bye" : "Not playing";
 
+  const live = game?.state === "in" && !next;
   const header = (
     <div className={`shrink-0 flex items-center justify-between font-bold ${wide ? "text-[26px] leading-[32px]" : "text-[22px] leading-[28px]"}`}>
-      <div className="flex items-center whitespace-nowrap">
+      {/* A live game's quarter and clock are bigger than the rest of the line, to read from afar. */}
+      <div className={`flex items-center whitespace-nowrap ${live ? (wide ? "text-[31px]" : "text-[28px]") : ""}`}>
         {game?.state === "in" && <span className="w-[12px] h-[12px] mr-2 rounded-full bg-live" />}
-        {status}
+        {live ? <LiveStatus detail={status} /> : status}
       </div>
       {count > 1 && (wide || count > MAX_DOTS) && (
         <span className={`font-normal ${wide ? "text-[22px]" : ""}`}>
@@ -441,18 +520,29 @@ export const TeamPanel: React.FC<{
     </div>
   );
 
-  const side = (s: GameSide) => (
-    <div className={`shrink-0 flex flex-col items-center ${wide ? "w-[160px]" : "w-[92px]"}`}>
-      <TeamLogo team={teams.get(s.abbr)} abbr={s.abbr} size={wide ? 92 : 80} />
-      <span className={`relative mt-1 font-bold whitespace-nowrap ${wide ? "text-[28px] leading-[32px]" : "text-[25px] leading-[29px]"}`}>
-        <Abbr side={s} />
-        {game && hasBall(game, s) && <Ball width={wide ? 28 : 24} className="absolute" style={{ left: "100%", top: 7, marginLeft: wide ? 9 : 7 }} />}
-      </span>
+  // The team with the ball has its logo ringed in white and its name on a white tab; the other
+  // team fades back a little. Only during play, so not at halftime or between quarters.
+  const side = (s: GameSide) => {
+    const has = !!game && hasBall(game, s);
+    const waits = !!game?.possession && !has;
+    const logo = wide ? 92 : 80;
+    return (
+      <div className={`shrink-0 flex flex-col items-center ${wide ? "w-[160px]" : "w-[92px]"}`} style={waits ? { opacity: 0.75 } : undefined}>
+        <div className="rounded-full" style={has ? { boxShadow: "0 0 0 4px #ffffff" } : undefined}>
+          <TeamLogo team={teams.get(s.abbr)} abbr={s.abbr} size={logo} />
+        </div>
+        <span
+          className={`relative mt-1 font-bold whitespace-nowrap ${wide ? "text-[28px] leading-[32px]" : "text-[25px] leading-[29px]"} ${has ? "px-[8px] rounded-[7px]" : ""}`}
+          style={has ? { background: "#ffffff", color: "#14181f" } : undefined}
+        >
+          <Abbr side={s} />
+        </span>
       <span className={`text-white/90 whitespace-nowrap ${wide ? "text-[20px] leading-[23px]" : "text-[18px] leading-[21px]"}`}>
         {[s.record, places?.[s.abbr]].filter(Boolean).join(" · ")}
       </span>
-    </div>
-  );
+      </div>
+    );
+  };
 
   let match: React.ReactNode = null;
   if (game) {
@@ -475,10 +565,14 @@ export const TeamPanel: React.FC<{
     );
     if (wide) {
       // Under the score there is room for two lines: what is happening, the note, the line.
-      const situation = game.situation && (
-        <div key="situation" className="text-[20px] leading-[25px] whitespace-nowrap">
-          {game.situation}
-        </div>
+      const situation = game.down ? (
+        <DownLine key="situation" down={game.down} wide />
+      ) : (
+        game.situation && (
+          <div key="situation" className="text-[20px] leading-[25px] whitespace-nowrap">
+            {game.situation}
+          </div>
+        )
       );
       match = (
         <div className="flex items-start justify-between">
@@ -501,8 +595,13 @@ export const TeamPanel: React.FC<{
             </div>
             {side(game.home)}
           </div>
-          {game.situation && <div className="text-center text-[19px] leading-[23px]">{game.situation}</div>}
-          {line}
+          {game.down ? (
+            <DownLine down={game.down} />
+          ) : (
+            game.situation && <div className="text-center text-[19px] leading-[23px]">{game.situation}</div>
+          )}
+          {/* During a game the pre-game line gives way here; the full screen still has it. */}
+          {game.state !== "in" && line}
         </div>
       );
     }
