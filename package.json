@@ -14,7 +14,9 @@
     "build": "npx @deskthing/cli package",
     "setup": "node setup.js",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "service:build": "node service/build.mjs",
+    "service": "node service/build.mjs && node service/dist/sportsdesk-service.mjs"
   },
   "dependencies": {
     "@deskthing/client": "latest",
